@@ -1,4 +1,5 @@
 import AppKit
+import OPLMacMenuBarKit
 import SwiftUI
 
 struct MenuBarPopover: View {
@@ -8,22 +9,48 @@ struct MenuBarPopover: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 10) {
+        VStack(alignment: .leading, spacing: 0) {
+            OPLMenuBarHeader(
+                title: "Photo Steward",
+                subtitle: healthTitle,
+                statusColor: store.statusColor
+            ) {
                 Image(systemName: store.statusSymbol)
-                    .font(.title3)
+                    .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(store.statusColor)
+                    .frame(width: OPLMenuBarStyle.appIconSize, height: OPLMenuBarStyle.appIconSize)
+                    .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .accessibilityHidden(true)
+            } trailing: {
+                HStack(spacing: 4) {
+                    Button {
+                        store.refresh()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 14, weight: .medium))
+                            .frame(width: 24, height: 24)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                    .help("刷新状态")
+                    .accessibilityLabel("刷新状态")
+                    .disabled(isExecuting)
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Photo Steward")
-                        .font(.headline)
-                    Text(healthTitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    Button {
+                        store.createPlan()
+                    } label: {
+                        Image(systemName: "doc.text.magnifyingglass")
+                            .font(.system(size: 14, weight: .medium))
+                            .frame(width: 24, height: 24)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                    .help("生成计划")
+                    .accessibilityLabel("生成计划")
+                    .disabled(isExecuting)
                 }
-
-                Spacer()
             }
 
             Divider()
@@ -31,71 +58,39 @@ struct MenuBarPopover: View {
             VStack(alignment: .leading, spacing: 10) {
                 summaryRow("最近成功", value: recentSuccess)
                 summaryRow("待审计划", value: pendingSummary)
-            }
 
-            if isExecuting {
-                ProgressView(executionMessage)
-                    .controlSize(.small)
-                    .lineLimit(1)
-            }
+                if isExecuting {
+                    ProgressView(executionMessage)
+                        .controlSize(.small)
+                        .lineLimit(1)
+                }
 
-            Text(store.message)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
+                if !store.message.isEmpty {
+                    Text(store.message)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(OPLMenuBarStyle.sectionPadding)
 
             Divider()
 
-            HStack {
+            OPLMenuBarFooter(
+                updater: updater,
+                appName: "Photo Steward",
+                onQuit: { NSApplication.shared.terminate(nil) }
+            ) {
                 Button("打开控制台", systemImage: "macwindow") {
                     openWindow(id: ControlCenterView.windowID)
                 }
-
-                Spacer()
-
-                Button {
-                    store.refresh()
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                }
-                .help("刷新状态")
-                .accessibilityLabel("刷新状态")
-                .disabled(isExecuting)
-
-                Button {
-                    store.createPlan()
-                } label: {
-                    Image(systemName: "doc.text.magnifyingglass")
-                }
-                .help("生成计划")
-                .accessibilityLabel("生成计划")
-                .disabled(isExecuting)
-            }
-
-            if let availableUpdate = updater.availableUpdateDisplayLabel {
-                Button("有可用更新（\(availableUpdate)）", systemImage: "arrow.down.circle.fill") {
-                    updater.checkForUpdates()
-                }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.bordered)
                 .controlSize(.small)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-
-            HStack {
-                Button("检查更新…", systemImage: "arrow.triangle.2.circlepath") {
-                    updater.checkForUpdates()
-                }
-                .disabled(!updater.canCheckForUpdates)
-
-                Spacer()
-
-                Button("退出", systemImage: "power") {
-                    NSApplication.shared.terminate(nil)
-                }
             }
         }
-        .padding(16)
-        .frame(width: 340)
+        .frame(width: OPLMenuBarStyle.defaultWidth)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var isExecuting: Bool {

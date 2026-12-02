@@ -8,13 +8,15 @@ let package = Package(
         .executable(name: "PhotoCenterMenuBar", targets: ["PhotoCenterMenuBar"])
     ],
     dependencies: [
-        .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.10.1")
+        .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.10.1"),
+        .package(url: "https://github.com/gaofeng21cn/opl-mac-menubar-kit", from: "0.1.0")
     ],
     targets: [
         .executableTarget(
             name: "PhotoCenterMenuBar",
             dependencies: [
-                .product(name: "Sparkle", package: "Sparkle")
+                .product(name: "Sparkle", package: "Sparkle"),
+                .product(name: "OPLMacMenuBarKit", package: "opl-mac-menubar-kit")
             ],
             linkerSettings: [
                 .unsafeFlags([

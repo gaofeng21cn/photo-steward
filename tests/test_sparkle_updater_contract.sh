@@ -51,9 +51,10 @@ if len(raw) != 32:
 PY
 
 # 3. AppUpdater and UI must expose native Sparkle in-app updates.
-grep -Fq 'SPUStandardUpdaterController' "$PACKAGE_DIR/Sources/PhotoCenterMenuBar/Services/AppUpdater.swift"
+grep -Fq 'opl-mac-menubar-kit' "$PACKAGE_DIR/Package.swift"
+grep -Fq 'OPLAppUpdater' "$PACKAGE_DIR/Sources/PhotoCenterMenuBar/Services/AppUpdater.swift"
 grep -Fq 'updater.checkForUpdates()' "$PACKAGE_DIR/Sources/PhotoCenterMenuBar/main.swift"
-grep -Fq 'updater.checkForUpdates()' "$PACKAGE_DIR/Sources/PhotoCenterMenuBar/Views/MenuBarPopover.swift"
+grep -Fq 'OPLMenuBarFooter' "$PACKAGE_DIR/Sources/PhotoCenterMenuBar/Views/MenuBarPopover.swift"
 grep -Fq 'updater.checkForUpdates()' "$PACKAGE_DIR/Sources/PhotoCenterMenuBar/Views/ConfigurationView.swift"
 
 # 4. Packaging and release workflow must embed/sign Sparkle inside-out and publish signed appcast.xml.

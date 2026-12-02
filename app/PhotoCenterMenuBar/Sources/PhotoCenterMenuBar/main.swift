@@ -1,3 +1,4 @@
+import OPLMacMenuBarKit
 import SwiftUI
 
 private struct MenuBarStatusIcon: View {
@@ -71,16 +72,21 @@ struct PhotoCenterApp: App {
         }
 
         MenuBarExtra {
-            if runtime.isReady {
-                MenuBarPopover(store: store, updater: updater)
-            } else {
-                SetupView(controller: runtime) {
-                    store.refresh()
+            Group {
+                if runtime.isReady {
+                    MenuBarPopover(store: store, updater: updater)
+                } else {
+                    SetupView(controller: runtime) {
+                        store.refresh()
+                    }
                 }
             }
+            .oplMenuBarSurface()
         } label: {
-            MenuBarStatusIcon(health: store.health)
-                .accessibilityLabel("Photo Steward：\(store.health.displayName)")
+            OPLMenuBarBadgedLabel(hasUpdate: updater.hasAvailableUpdate) {
+                MenuBarStatusIcon(health: store.health)
+            }
+            .accessibilityLabel(updater.tooltip(base: "Photo Steward：\(store.health.displayName)"))
         }
         .menuBarExtraStyle(.window)
     }
