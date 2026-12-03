@@ -1,3 +1,4 @@
+import OPLMacMenuBarKit
 import SwiftUI
 
 enum ControlCenterSection: String, CaseIterable, Identifiable {
@@ -46,15 +47,38 @@ struct ControlCenterView: View {
     var body: some View {
         NavigationSplitView {
             List(ControlCenterSection.allCases, selection: $selection) { section in
-                Label(section.title, systemImage: section.systemImage)
-                    .tag(section)
+                HStack(spacing: 6) {
+                    Label(section.title, systemImage: section.systemImage)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    if section == .planReview, store.pendingPlan != nil {
+                        Circle()
+                            .fill(Color.accentColor)
+                            .frame(width: 7, height: 7)
+                    }
+                }
+                .tag(section)
             }
-            .navigationTitle("照片中心")
+            .navigationTitle("Photo Steward")
             .listStyle(.sidebar)
-            .navigationSplitViewColumnWidth(min: 170, ideal: 190, max: 230)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                VStack(alignment: .leading, spacing: 8) {
+                    OPLMenuBarUpdateBanner(updater: updater)
+                    Text(updater.currentVersionLabel)
+                        .font(.caption2)
+                        .monospacedDigit()
+                        .foregroundStyle(.tertiary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(.bar)
+                .overlay(alignment: .top) { Divider() }
+            }
+            .navigationSplitViewColumnWidth(min: 195, ideal: 215, max: 255)
         } detail: {
             detailView
-                .navigationTitle(selection?.title ?? "照片中心")
+                .navigationTitle(selection?.title ?? "Photo Steward")
                 .toolbar {
                     ToolbarItemGroup(placement: .primaryAction) {
                         Button {
@@ -82,7 +106,7 @@ struct ControlCenterView: View {
                 selection = .planReview
             }
         }
-        .frame(minWidth: 840, idealWidth: 960, minHeight: 560, idealHeight: 640)
+        .frame(minWidth: 860, idealWidth: 980, minHeight: 560, idealHeight: 660)
     }
 
     @ViewBuilder
@@ -113,12 +137,12 @@ private struct OverviewView: View {
     var body: some View {
         Form {
             if store.photosPermissionDenied {
-                Section {
+                Section("权限提示") {
                     VStack(alignment: .leading, spacing: 8) {
                         Label("无法读取 Photos", systemImage: "lock.trianglebadge.exclamationmark")
                             .font(.headline)
                             .foregroundStyle(.red)
-                        Text("macOS 没有允许 Photo Steward 读取照片，因此不能生成新计划。")
+                        Text("macOS 尚未授权 Photo Steward 读取照片，因此不能生成新计划。")
                             .foregroundStyle(.secondary)
                         HStack {
                             Button("打开照片权限", systemImage: "gear") {
@@ -129,17 +153,17 @@ private struct OverviewView: View {
                             }
                             .disabled(store.isBusy)
                         }
-                        .buttonStyle(.bordered)
+                        .controlSize(.small)
                     }
                 }
             }
 
             if let notice = store.planNotice {
-                Section {
+                Section("注意事项") {
                     Label(notice, systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange)
                     if store.pendingPlan != nil {
-                        Text("已有计划仍可在“待审计划”中查看；修复权限后，点击“生成新计划”获取最新差额。")
+                        Text("已有计划仍可在“待审计划”中查看；修复权限后，点击右上角“生成新计划”获取最新差额。")
                             .font(.callout)
                             .foregroundStyle(.secondary)
                     }
@@ -147,33 +171,48 @@ private struct OverviewView: View {
             }
 
             Section("服务状态") {
-                LabeledContent("状态") {
-                    Label(store.health.displayName, systemImage: store.statusSymbol)
-                        .foregroundStyle(store.statusColor)
+                LabeledContent("运行状态") {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(store.statusColor)
+                            .frame(width: 7, height: 7)
+                        Text(store.health.displayName)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 LabeledContent("最近成功", value: recentSuccess)
             }
 
             Section("待审计划") {
                 if store.pendingPlan != nil {
-                    LabeledContent("镜像") {
+                    LabeledContent("将镜像到 NAS") {
                         Text("\(store.pendingMirrorCount) 个资源")
+                            .monospacedDigit()
                     }
-                    LabeledContent("隔离") {
+                    LabeledContent("将移入隔离池") {
                         Text("\(store.pendingDeleteCount) 个文件")
+                            .monospacedDigit()
                     }
-                    LabeledContent("数据量", value: byteCount)
-                    Button("查看待审计划", systemImage: "doc.text.magnifyingglass") {
-                        onOpenPlan()
+                    LabeledContent("预计数据量") {
+                        Text(byteCount)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
                     }
-                    .buttonStyle(.borderedProminent)
+                    HStack {
+                        Spacer()
+                        Button("查看待审计划", systemImage: "doc.text.magnifyingglass") {
+                            onOpenPlan()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                    }
                 } else {
                     Text("当前没有待审计划。")
                         .foregroundStyle(.secondary)
                 }
             }
 
-            Section("当前消息") {
+            Section("状态说明") {
                 if store.isBusy {
                     ProgressView(store.message.isEmpty ? "正在更新照片中心" : store.message)
                         .controlSize(.small)
@@ -184,7 +223,6 @@ private struct OverviewView: View {
             }
         }
         .formStyle(.grouped)
-        .padding()
     }
 
     private var recentSuccess: String {

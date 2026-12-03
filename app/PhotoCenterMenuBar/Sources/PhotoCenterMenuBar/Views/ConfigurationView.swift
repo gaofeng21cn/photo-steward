@@ -1,4 +1,5 @@
 import AppKit
+import OPLMacMenuBarKit
 import SwiftUI
 
 struct ConfigurationView: View {
@@ -10,12 +11,6 @@ struct ConfigurationView: View {
 
     var body: some View {
         Form {
-            Section {
-                Text("Photo Steward 会把本机 Photos 图库视为唯一来源，NAS 只保存受控镜像。这里的设置会写入本机私有配置，不会进入项目仓库。")
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
             Section("当前配置") {
                 configRow("配置文件", value: controller.configSummary?.configPath ?? "未读取")
                 configRow("Photos 图库", value: controller.configSummary?.photosLibrary ?? "未读取")
@@ -23,7 +18,7 @@ struct ConfigurationView: View {
                 configRow("NAS 照片目录", value: controller.configSummary?.mirrorPhotosRoot ?? "未读取")
             }
 
-            Section("更换目录") {
+            Section {
                 locationRow(
                     title: "Photos 图库",
                     value: photosLibrary?.path ?? controller.configSummary?.photosLibrary ?? "未选择",
@@ -39,57 +34,61 @@ struct ConfigurationView: View {
                     chooseNASDirectory()
                 }
 
-                Text("运行模式：手动。需要检查差异时生成计划，审阅精确计划后再确认执行。")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                HStack {
+                    if isWorking {
+                        ProgressView(controller.stateMessage)
+                            .controlSize(.small)
+                    } else if case .failed = controller.state {
+                        Label(controller.stateMessage, systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                            .lineLimit(2)
+                    } else {
+                        Text("运行模式：手动生成并审阅计划后执行")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
 
-                Button("保存并重新校验", systemImage: "checkmark.shield") {
-                    saveConfiguration()
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(!canSave || isWorking)
+                    Spacer()
 
-                if isWorking {
-                    ProgressView(controller.stateMessage)
-                        .controlSize(.small)
-                } else if case .failed = controller.state {
-                    Label(controller.stateMessage, systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.red)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Button("在访达中打开 NAS 目录") {
+                        guard let path = controller.configSummary?.mirrorPhotosRoot else { return }
+                        NSWorkspace.shared.open(URL(fileURLWithPath: path, isDirectory: true))
+                    }
+                    .controlSize(.small)
+                    .disabled(controller.configSummary?.mirrorPhotosRoot == nil)
+
+                    Button("保存并重新校验") {
+                        saveConfiguration()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(!canSave || isWorking)
                 }
+            } header: {
+                Text("目录设置")
+            } footer: {
+                Text("本机 Photos 图库是唯一权威来源，NAS 仅保存受控镜像与软删除隔离池。")
             }
 
-            Section("应用更新") {
+            Section {
                 LabeledContent("当前版本", value: updater.currentVersionLabel)
+                OPLMenuBarUpdateBanner(updater: updater)
                 Toggle("自动检查更新", isOn: $updater.automaticallyChecksForUpdates)
                     .disabled(!updater.isConfigured)
-                if let availableUpdate = updater.availableUpdateDisplayLabel {
-                    Label("发现新版本 \(availableUpdate)", systemImage: "arrow.down.circle.fill")
-                        .foregroundStyle(.blue)
+                LabeledContent("手动检查") {
+                    Button("检查更新…") {
+                        updater.checkForUpdates()
+                    }
+                    .disabled(!updater.canCheckForUpdates)
                 }
-                Button("检查更新…", systemImage: "arrow.triangle.2.circlepath") {
-                    updater.checkForUpdates()
-                }
-                .disabled(!updater.canCheckForUpdates)
-                Text("Photo Steward 使用 Sparkle 2 验证 Ed25519 签名与公证更新包，仅在你确认后安装。")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Section("说明") {
-                Text("NAS 密码由 macOS 的网络磁盘挂载管理。Photo Steward 只接收已经挂载且可写的目录，并自动推导同一挂载点下的隔离池和同步回执目录。")
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Button("在 Finder 中打开 NAS 照片目录", systemImage: "folder") {
-                    guard let path = controller.configSummary?.mirrorPhotosRoot else { return }
-                    NSWorkspace.shared.open(URL(fileURLWithPath: path, isDirectory: true))
-                }
-                .disabled(controller.configSummary?.mirrorPhotosRoot == nil)
+            } header: {
+                Text("应用更新")
+            } footer: {
+                Text("使用 Sparkle 2 验证 Ed25519 签名与公证更新包，仅在你确认后安装。")
             }
         }
         .formStyle(.grouped)
-        .padding()
         .onAppear {
             loadCurrentConfiguration()
         }
@@ -148,8 +147,10 @@ struct ConfigurationView: View {
     private func configRow(_ title: String, value: String) -> some View {
         LabeledContent(title) {
             Text(value)
+                .font(.caption.monospaced())
+                .foregroundStyle(.secondary)
                 .multilineTextAlignment(.trailing)
-                .lineLimit(2)
+                .lineLimit(1)
                 .truncationMode(.middle)
                 .textSelection(.enabled)
         }
@@ -162,20 +163,18 @@ struct ConfigurationView: View {
         symbol: String,
         action: @escaping () -> Void
     ) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: symbol)
-                .foregroundStyle(.secondary)
-                .frame(width: 24)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.headline)
+        LabeledContent {
+            HStack(spacing: 8) {
                 Text(value)
-                    .font(.caption)
+                    .font(.caption.monospaced())
                     .foregroundStyle(.secondary)
-                    .lineLimit(2)
+                    .lineLimit(1)
                     .truncationMode(.middle)
+                Button("更改…", action: action)
+                    .controlSize(.small)
             }
-            Spacer()
-            Button("更改", action: action)
+        } label: {
+            Label(title, systemImage: symbol)
         }
     }
 }

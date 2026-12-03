@@ -48,6 +48,7 @@ struct PhotoCenterApp: App {
             rootView
         }
         .defaultSize(width: 960, height: 640)
+        .windowToolbarStyle(.unified)
         .commands {
             CommandGroup(after: .appInfo) {
                 Button("检查更新…") {

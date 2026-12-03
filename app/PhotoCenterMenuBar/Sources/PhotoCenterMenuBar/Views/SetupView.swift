@@ -9,71 +9,60 @@ struct SetupView: View {
     @State private var nasPhotos: URL?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            HStack(spacing: 12) {
-                Image(systemName: "externaldrive.badge.icloud")
-                    .font(.system(size: 34))
-                    .foregroundStyle(.blue)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("设置 Photo Steward")
-                        .font(.title2.weight(.semibold))
-                    Text("只需选择一次照片图库和 NAS 目录，其他运行环境会自动安装。")
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            VStack(alignment: .leading, spacing: 14) {
+        Form {
+            Section {
                 locationRow(
                     title: "本机 Photos 图库",
                     subtitle: photosLibrary?.path ?? "未选择",
                     symbol: "photo.on.rectangle.angled",
                     action: choosePhotosLibrary,
-                    buttonTitle: "更改"
+                    buttonTitle: "更改…"
                 )
                 locationRow(
                     title: "NAS 照片镜像目录",
                     subtitle: nasPhotos?.path ?? "未选择",
                     symbol: "externaldrive",
                     action: chooseNASDirectory,
-                    buttonTitle: "选择"
+                    buttonTitle: "选择…"
                 )
+            } header: {
+                Text("初始化 Photo Steward")
+            } footer: {
+                Text("只需选择一次本机照片图库与已挂载的 NAS 目录；仅在你手动确认后执行计划，不安装后台定时改写任务。")
             }
 
-            Text("Photo Steward 只在你打开 App 并手动操作时生成或执行计划，不安装后台计划任务。")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            Section("环境准备状态") {
+                if case .failed = controller.state {
+                    Label(controller.stateMessage, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.red)
+                } else if isWorking || controller.state == .preparing {
+                    ProgressView(controller.stateMessage)
+                        .controlSize(.small)
+                } else {
+                    Text(controller.stateMessage)
+                        .foregroundStyle(.secondary)
+                }
 
-            if case .failed = controller.state {
-                Label(controller.stateMessage, systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.red)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else {
-                Text(controller.stateMessage)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            HStack {
-                Spacer()
-                Button("完成安装并开始使用", systemImage: "checkmark.circle.fill") {
-                    controller.completeSetup(
-                        photosLibrary: photosLibrary!,
-                        nasPhotos: nasPhotos!
+                HStack {
+                    Spacer()
+                    Button("完成配置并开始使用") {
+                        controller.completeSetup(
+                            photosLibrary: photosLibrary!,
+                            nasPhotos: nasPhotos!
+                        )
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(
+                        photosLibrary == nil
+                            || nasPhotos == nil
+                            || controller.state == .preparing
+                            || isWorking
                     )
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(
-                    photosLibrary == nil
-                        || nasPhotos == nil
-                        || controller.state == .preparing
-                        || isWorking
-                )
             }
         }
-        .padding(32)
-        .frame(minWidth: 600, idealWidth: 680, minHeight: 430, idealHeight: 480)
+        .formStyle(.grouped)
+        .frame(minWidth: 560, idealWidth: 640, minHeight: 360, idealHeight: 420)
         .onAppear {
             if photosLibrary == nil {
                 photosLibrary = discoverPhotosLibrary()
@@ -101,24 +90,19 @@ struct SetupView: View {
         action: @escaping () -> Void,
         buttonTitle: String
     ) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: symbol)
-                .font(.title3)
-                .frame(width: 28)
-                .foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.headline)
+        LabeledContent {
+            HStack(spacing: 8) {
                 Text(subtitle)
-                    .font(.caption)
-                    .foregroundStyle(subtitle == "未选择" ? .secondary : .primary)
-                    .lineLimit(2)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
                     .truncationMode(.middle)
+                Button(buttonTitle, action: action)
+                    .controlSize(.small)
             }
-            Spacer()
-            Button(buttonTitle, action: action)
+        } label: {
+            Label(title, systemImage: symbol)
         }
-        .padding(14)
-        .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 8))
     }
 
     private func choosePhotosLibrary() {

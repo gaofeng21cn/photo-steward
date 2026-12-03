@@ -7,150 +7,126 @@ struct PlanReviewView: View {
     @ObservedObject var store: PhotoCenterStore
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+        if store.pendingPlan == nil && !store.photosPermissionDenied {
+            emptyState
+        } else {
+            Form {
                 if store.photosPermissionDenied {
-                    PhotosPermissionBanner(store: store)
+                    Section("权限提示") {
+                        PhotosPermissionBanner(store: store)
+                    }
                 }
 
                 if let planPath = store.pendingPlan {
-                    reviewHeader(planPath: planPath)
+                    Section {
+                        LabeledContent("计划标识") {
+                            Text(planID(for: planPath))
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                        }
+                        LabeledContent("将镜像到 NAS") {
+                            Text(
+                                "\(store.pendingMirrorCount) 项 · " +
+                                ByteCountFormatter.string(
+                                    fromByteCount: Int64(store.plan?.summary?.mirrorBytes ?? 0),
+                                    countStyle: .file
+                                )
+                            )
+                            .monospacedDigit()
+                        }
+                        LabeledContent("将移入隔离池") {
+                            Text(
+                                "\(store.pendingDeleteCount) 项 · " +
+                                ByteCountFormatter.string(
+                                    fromByteCount: Int64(store.plan?.summary?.deleteBytes ?? 0),
+                                    countStyle: .file
+                                )
+                            )
+                            .monospacedDigit()
+                        }
+                        LabeledContent("审核状态") {
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(unresolvedCount == 0 ? Color.green : Color.red)
+                                    .frame(width: 7, height: 7)
+                                Text(unresolvedCount == 0 ? "可以审核执行" : "存在 \(unresolvedCount) 项未解析，已阻塞")
+                                    .foregroundStyle(unresolvedCount == 0 ? Color.secondary : Color.red)
+                            }
+                        }
+
+                        if let details = store.planDetails {
+                            reviewFooter(planID: details.planID)
+                        } else {
+                            ProgressView("正在读取待审文件明细…")
+                                .controlSize(.small)
+                        }
+                    } header: {
+                        Text("计划摘要")
+                    } footer: {
+                        Text("iCloud Photos 为唯一权威来源；执行计划仅更新 NAS 镜像与软删除隔离池，绝不修改 iCloud Photos。")
+                    }
 
                     if let details = store.planDetails {
                         if !details.mirrorItems.isEmpty {
-                            PlanActionSection(
-                                title: "将镜像到 NAS",
-                                subtitle: "这些照片存在于 iCloud Photos，将复制到 NAS 对应月份目录。",
-                                icon: "arrow.down.to.line",
-                                color: .blue,
-                                items: details.mirrorItems
-                            )
+                            Section("镜像明细（iCloud Photos → NAS，共 \(details.mirrorItems.count) 项）") {
+                                ForEach(details.mirrorItems) { item in
+                                    PlanItemRow(item: item)
+                                }
+                            }
                         }
 
                         if !details.quarantineItems.isEmpty {
-                            PlanActionSection(
-                                title: "将移入隔离池",
-                                subtitle: "这些文件只存在于 NAS，不在 iCloud Photos 中；不会直接删除。",
-                                icon: "archivebox",
-                                color: .orange,
-                                items: details.quarantineItems
-                            )
+                            Section("隔离明细（仅在 NAS → 移入隔离池，共 \(details.quarantineItems.count) 项）") {
+                                ForEach(details.quarantineItems) { item in
+                                    PlanItemRow(item: item)
+                                }
+                            }
                         }
-
-                        reviewFooter(planID: details.planID)
-                    } else {
-                        VStack(alignment: .leading, spacing: 10) {
-                            ProgressView("正在读取待审文件...")
-                            Text("只有完整读取计划明细后，才可以确认执行。")
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding(.vertical, 20)
                     }
-                } else {
-                    emptyState
                 }
             }
-            .frame(maxWidth: 900, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .center)
-            .padding(24)
-        }
-    }
-
-    @ViewBuilder
-    private func reviewHeader(planPath: String) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("先看清楚，再执行")
-                        .font(.title2.weight(.semibold))
-                    Text("iCloud Photos 是唯一来源。本次计划只会改变 NAS，不会修改 iCloud Photos。")
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Text(planID(for: planPath))
-                    .font(.system(.caption, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-            }
-
-            HStack(spacing: 12) {
-                PlanMetric(
-                    title: "镜像到 NAS",
-                    value: "\(store.pendingMirrorCount) 项",
-                    detail: ByteCountFormatter.string(
-                        fromByteCount: Int64(store.plan?.summary?.mirrorBytes ?? 0),
-                        countStyle: .file
-                    ),
-                    color: .blue
-                )
-                PlanMetric(
-                    title: "移入隔离池",
-                    value: "\(store.pendingDeleteCount) 项",
-                    detail: ByteCountFormatter.string(
-                        fromByteCount: Int64(store.plan?.summary?.deleteBytes ?? 0),
-                        countStyle: .file
-                    ),
-                    color: .orange
-                )
-                PlanMetric(
-                    title: "未解析",
-                    value: "\(unresolvedCount) 项",
-                    detail: unresolvedCount == 0 ? "可以继续审核" : "Apply 已阻塞",
-                    color: unresolvedCount == 0 ? .green : .red
-                )
-            }
+            .formStyle(.grouped)
         }
     }
 
     @ViewBuilder
     private func reviewFooter(planID: String) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if unresolvedCount > 0 {
-                Label(
-                    "存在 \(unresolvedCount) 项未解析问题，Apply 已阻塞。",
-                    systemImage: "exclamationmark.triangle.fill"
-                )
-                .foregroundStyle(.red)
-            } else {
-                Label(
-                    "已读取 \(store.planDetails?.items.count ?? 0) 项。确认后，系统会按这份计划执行并回读结果。",
-                    systemImage: "checkmark.circle.fill"
-                )
+        HStack {
+            Text("已加载 \(store.planDetails?.items.count ?? 0) 项明细")
+                .font(.caption)
                 .foregroundStyle(.secondary)
+
+            Spacer()
+
+            Button("刷新计划") {
+                store.refresh()
             }
+            .controlSize(.small)
+            .disabled(store.isBusy)
 
-            HStack {
-                Button("刷新计划", systemImage: "arrow.clockwise") {
-                    store.refresh()
+            Button("确认并执行此计划", role: .destructive) {
+                store.showApplyConfirmation = true
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            .disabled(store.isBusy || unresolvedCount > 0 || !store.hasReviewablePlan)
+            .confirmationDialog(
+                "确认执行这份计划？",
+                isPresented: $store.showApplyConfirmation,
+                titleVisibility: .visible
+            ) {
+                Button("确认执行", role: .destructive) {
+                    store.applyPendingPlan()
                 }
-                .disabled(store.isBusy)
-
-                Spacer()
-
-                Button("确认并执行此计划", systemImage: "checkmark.shield", role: .destructive) {
-                    store.showApplyConfirmation = true
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(store.isBusy || unresolvedCount > 0 || !store.hasReviewablePlan)
-                .confirmationDialog(
-                    "确认执行这份计划？",
-                    isPresented: $store.showApplyConfirmation,
-                    titleVisibility: .visible
-                ) {
-                    Button("确认执行", role: .destructive) {
-                        store.applyPendingPlan()
-                    }
-                    Button("取消", role: .cancel) {}
-                } message: {
-                    Text(
-                        "计划 \(planID) 将镜像 \(store.pendingMirrorCount) 项，" +
-                            "并将 \(store.pendingDeleteCount) 项 NAS-only 文件移入隔离池。不会直接删除。"
-                    )
-                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text(
+                    "计划 \(planID) 将镜像 \(store.pendingMirrorCount) 项，" +
+                        "并将 \(store.pendingDeleteCount) 项 NAS-only 文件移入隔离池。不会直接删除。"
+                )
             }
         }
-        .padding(.top, 4)
     }
 
     private var unresolvedCount: Int {
@@ -167,64 +143,11 @@ struct PlanReviewView: View {
             Text("状态正常。需要检查差额时，点击右上角的“生成新计划”。")
                 .foregroundStyle(.secondary)
         }
-        .frame(maxWidth: .infinity, minHeight: 360)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func planID(for path: String) -> String {
         URL(fileURLWithPath: path).lastPathComponent
-    }
-}
-
-private struct PlanMetric: View {
-    let title: String
-    let value: String
-    let detail: String
-    let color: Color
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(title)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Text(value)
-                .font(.title3.weight(.semibold))
-            Text(detail)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(color.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-        .overlay(alignment: .leading) {
-            RoundedRectangle(cornerRadius: 2)
-                .fill(color)
-                .frame(width: 4)
-        }
-    }
-}
-
-private struct PlanActionSection: View {
-    let title: String
-    let subtitle: String
-    let icon: String
-    let color: Color
-    let items: [PhotoCenterPlanItem]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Label(title, systemImage: icon)
-                .font(.headline)
-                .foregroundStyle(color)
-            Text(subtitle)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-
-            LazyVStack(spacing: 8) {
-                ForEach(items) { item in
-                    PlanItemRow(item: item)
-                }
-            }
-        }
     }
 }
 
@@ -251,9 +174,14 @@ private struct PlanItemRow: View {
                             Text(item.originalFilename)
                                 .font(.body.weight(.medium))
                                 .lineLimit(1)
-                            Text(item.action.title)
-                                .font(.caption)
-                                .foregroundStyle(item.action == .mirror ? .blue : .orange)
+                            HStack(spacing: 5) {
+                                Circle()
+                                    .fill(item.action == .mirror ? Color.accentColor : Color.orange)
+                                    .frame(width: 6, height: 6)
+                                Text(item.action.title)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
                         }
 
                         Text(item.relativePath)
@@ -309,8 +237,7 @@ private struct PlanItemRow: View {
         .sheet(isPresented: $showingPreview) {
             PlanItemPreview(item: item, loader: previewLoader)
         }
-        .padding(10)
-        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
+        .padding(.vertical, 4)
     }
 }
 
@@ -358,8 +285,13 @@ private struct PlanItemPreview: View {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(item.originalFilename)
                         .font(.title3.weight(.semibold))
-                    Text(item.action.title)
-                        .foregroundStyle(item.action == .mirror ? .blue : .orange)
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(item.action == .mirror ? Color.accentColor : Color.orange)
+                            .frame(width: 7, height: 7)
+                        Text(item.action.title)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 Spacer()
                 Button("关闭", systemImage: "xmark") {
@@ -777,11 +709,10 @@ private struct PhotosPermissionBanner: View {
                     }
                     .disabled(store.isBusy)
                 }
-                .buttonStyle(.bordered)
+                .controlSize(.small)
             }
             Spacer()
         }
-        .padding(14)
-        .background(.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+        .padding(.vertical, 4)
     }
 }

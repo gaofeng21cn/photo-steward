@@ -33,7 +33,5 @@ struct ActivityView: View {
             }
         }
         .formStyle(.grouped)
-        .padding()
     }
-
 }
