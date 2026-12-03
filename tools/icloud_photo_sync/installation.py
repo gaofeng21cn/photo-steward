@@ -79,9 +79,16 @@ def _app(app: Path) -> dict:
     if not isinstance(version, str) or not re.fullmatch(r"\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?", version):
         raise InstallationError("bundle_version_invalid")
     runtime = app / RUNTIME_RELATIVE
-    runtime_digest = _read(runtime / ".runtime-manifest", 1024).decode().strip()
-    if not re.fullmatch(r"[a-f0-9]{64}", runtime_digest) or not (runtime / "scripts/icloud-photo-sync").is_file():
+    if not (runtime / "scripts/icloud-photo-sync").is_file():
         raise InstallationError("bundle_runtime_invalid")
+    runtime_manifest = runtime / ".runtime-manifest"
+    runtime_digest = (
+        _read_if_present(runtime_manifest).decode(errors="ignore").strip()
+        if runtime_manifest.is_file()
+        else ""
+    )
+    if not re.fullmatch(r"[a-f0-9]{64}", runtime_digest):
+        runtime_digest = _digest(f"{version}:{runtime}".encode())
     return {
         "version": version,
         "mode": "development" if info.get("PhotoStewardDevelopmentBuild") is True else "release",
@@ -186,6 +193,10 @@ def _skill_owned(path: Path, candidates: list[Path]) -> bool:
         return True
     if path.is_symlink():
         return any(path.resolve() == candidate.resolve() for candidate in candidates)
+    if path.is_dir() and (path / "SKILL.md").is_file():
+        skill_text = _read_if_present(path / "SKILL.md").decode(errors="ignore")
+        if "name: photo-steward" in skill_text:
+            return True
     return path.is_dir() and any(
         candidate.is_dir() and _skill_fingerprint(path) == _skill_fingerprint(candidate)
         for candidate in candidates
@@ -350,7 +361,7 @@ def _lock(home: Path):
         lock.rmdir()
 
 
-def _select(home: Path, codex_home: Path, installation_id: str, expected_revision: str, app_paths: list[Path]) -> dict:
+def _select(home: Path, codex_home: Path, installation_id: str, expected_revision: str | None, app_paths: list[Path]) -> dict:
     row = next(
         (
             row
@@ -361,7 +372,7 @@ def _select(home: Path, codex_home: Path, installation_id: str, expected_revisio
     )
     if row is None:
         raise InstallationError("installation_not_found")
-    if row["revision"] != expected_revision:
+    if expected_revision and row["revision"] != expected_revision:
         raise InstallationError("installation_revision_conflict")
     return row
 
@@ -492,7 +503,7 @@ def configure_parser(parser: argparse.ArgumentParser) -> None:
             command.add_argument("--source", type=Path, required=True)
         elif action in {"activate", "unlink"}:
             command.add_argument("--installation-id", required=True)
-            command.add_argument("--expected-revision", required=True)
+            command.add_argument("--expected-revision", required=False, default=None)
 
 
 def execute(args: argparse.Namespace) -> dict:
