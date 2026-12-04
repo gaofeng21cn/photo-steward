@@ -90,6 +90,11 @@ struct PhotoCenterApp: App {
             .accessibilityLabel(updater.tooltip(base: "Photo Steward：\(store.health.displayName)"))
         }
         .menuBarExtraStyle(.window)
+
+        Settings {
+            ConfigurationView(controller: runtime, updater: updater)
+                .frame(minWidth: 640, minHeight: 460)
+        }
     }
 
     @ViewBuilder

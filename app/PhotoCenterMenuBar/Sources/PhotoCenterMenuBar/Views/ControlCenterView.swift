@@ -46,35 +46,31 @@ struct ControlCenterView: View {
 
     var body: some View {
         NavigationSplitView {
-            List(ControlCenterSection.allCases, selection: $selection) { section in
-                HStack(spacing: 6) {
-                    Label(section.title, systemImage: section.systemImage)
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    if section == .planReview, store.pendingPlan != nil {
-                        Circle()
-                            .fill(Color.accentColor)
-                            .frame(width: 7, height: 7)
+            List(selection: $selection) {
+                Section("照片中心") {
+                    ForEach([ControlCenterSection.overview, .planReview, .activity]) { section in
+                        HStack(spacing: 6) {
+                            Label(section.title, systemImage: section.systemImage)
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            if section == .planReview, store.pendingPlan != nil {
+                                Circle()
+                                    .fill(Color.accentColor)
+                                    .frame(width: 7, height: 7)
+                            }
+                        }
+                        .tag(section)
                     }
                 }
-                .tag(section)
+                Section("配置") {
+                    Label(ControlCenterSection.settings.title, systemImage: ControlCenterSection.settings.systemImage)
+                        .lineLimit(1)
+                        .tag(ControlCenterSection.settings)
+                }
             }
             .navigationTitle("Photo Steward")
             .listStyle(.sidebar)
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                VStack(alignment: .leading, spacing: 8) {
-                    OPLMenuBarUpdateBanner(updater: updater)
-                    Text(updater.currentVersionLabel)
-                        .font(.caption2)
-                        .monospacedDigit()
-                        .foregroundStyle(.tertiary)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(.bar)
-                .overlay(alignment: .top) { Divider() }
-            }
+            .modifier(PhotoSidebarFooterModifier(updater: updater) { selection = .settings })
             .navigationSplitViewColumnWidth(min: 195, ideal: 215, max: 255)
         } detail: {
             detailView
@@ -231,5 +227,61 @@ private struct OverviewView: View {
 
     private var byteCount: String {
         store.pendingBytesDisplay
+    }
+}
+
+private struct PhotoSidebarFooterModifier: ViewModifier {
+    @ObservedObject var updater: AppUpdater
+    let onOpenSettings: () -> Void
+
+    private var footerContent: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            OPLMenuBarUpdateBanner(updater: updater)
+
+            HStack(spacing: 6) {
+                Text(updater.currentVersionLabel)
+                    .font(.caption2)
+                    .monospacedDigit()
+                    .foregroundStyle(.tertiary)
+
+                Spacer(minLength: 4)
+
+                if #available(macOS 14.0, *) {
+                    SettingsLink {
+                        Image(systemName: "gearshape")
+                            .font(.caption)
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                    .help("打开设置（⌘,）")
+                } else {
+                    Button(action: onOpenSettings) {
+                        Image(systemName: "gearshape")
+                            .font(.caption)
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                    .help("打开设置")
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+    }
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            content.safeAreaBar(edge: .bottom, alignment: .leading, spacing: 0) {
+                footerContent
+            }
+        } else {
+            content.safeAreaInset(edge: .bottom, spacing: 0) {
+                footerContent
+                    .background(.bar)
+                    .overlay(alignment: .top) { Divider() }
+            }
+        }
     }
 }
