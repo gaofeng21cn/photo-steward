@@ -8,6 +8,7 @@ import unicodedata
 import uuid
 from datetime import datetime
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 
 IGNORED_NAMES = {".DS_Store"}
@@ -23,13 +24,33 @@ def _json_dumps(payload: dict) -> str:
 
 def _write_json(path: Path, payload: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(_json_dumps(payload), encoding="utf-8")
+    _write_text_atomic(path, _json_dumps(payload))
 
 
 def _write_jsonl(path: Path, items: list[dict]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     text = "".join(json.dumps(item, ensure_ascii=False) + "\n" for item in items)
-    path.write_text(text, encoding="utf-8")
+    _write_text_atomic(path, text)
+
+
+def _write_text_atomic(path: Path, text: str) -> None:
+    with NamedTemporaryFile(
+        mode="w",
+        encoding="utf-8",
+        dir=path.parent,
+        prefix=f".{path.name}.",
+        suffix=".tmp",
+        delete=False,
+    ) as handle:
+        handle.write(text)
+        temporary = Path(handle.name)
+    os.replace(temporary, path)
+
+
+def _symlink_escapes_root(link_path: Path, link_target: str, root: Path) -> bool:
+    target = Path(link_target)
+    resolved_target = target.resolve() if target.is_absolute() else (link_path.parent / target).resolve()
+    return not resolved_target.is_relative_to(root.resolve())
 
 
 def _sha256(path: Path) -> str:
@@ -86,6 +107,14 @@ def _collect_tree(root: Path) -> tuple[dict[str, dict], set[str], list[dict]]:
             try:
                 if directory_entry.is_symlink():
                     link_target = os.readlink(path)
+                    if _symlink_escapes_root(path, link_target, root):
+                        unresolved.append(
+                            {
+                                "path": relative_path,
+                                "reason": "symlink_escapes_root",
+                            }
+                        )
+                        continue
                     entry = {
                         "relative_path": relative_path,
                         "normalized_relative_path": normalized_path,

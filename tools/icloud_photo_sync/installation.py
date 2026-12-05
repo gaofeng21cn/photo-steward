@@ -111,7 +111,7 @@ def _existing_apps(home: Path, app_paths: list[Path]) -> list[Path]:
             path.absolute()
             for path in [
                 home / "Applications" / APP_NAME,
-                Path("/Applications") / APP_NAME,
+                *([Path("/Applications") / APP_NAME] if home == Path.home() else []),
                 home / "Applications/Photo Steward Development" / APP_NAME,
                 *app_paths,
                 *selected,

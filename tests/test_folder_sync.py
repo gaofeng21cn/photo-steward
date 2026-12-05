@@ -131,6 +131,63 @@ def test_plan_folder_sync_keeps_matching_symlinks_without_unresolved(tmp_path: P
     assert summary["unresolved_count"] == 0
 
 
+def test_plan_folder_sync_rejects_relative_symlink_that_escapes_root(tmp_path: Path) -> None:
+    source_root = tmp_path / "source"
+    target_root = tmp_path / "target"
+    review_root = tmp_path / "review"
+    logs_root = tmp_path / "logs"
+    outside = tmp_path / "outside.txt"
+    outside.write_text("must not enter the sync plan", encoding="utf-8")
+    source_root.mkdir()
+    target_root.mkdir()
+    os.symlink("../outside.txt", source_root / "escape.txt")
+    os.symlink("python3.14", source_root / "python")
+
+    plan_dir = plan_folder_sync(
+        source_root=source_root,
+        target_root=target_root,
+        review_root=review_root,
+        logs_root=logs_root,
+        plan_id="todo-plan-symlink-escape",
+    )
+
+    summary = _read_json(plan_dir / "plan_summary.json")
+    unresolved = _read_json(plan_dir / "unresolved.json")["items"]
+    source_manifest = [
+        json.loads(line)
+        for line in (plan_dir / "source_manifest.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    assert summary["status"] == "blocked"
+    assert summary["unresolved_count"] == 1
+    assert unresolved == [{"side": "source", "path": "escape.txt", "reason": "symlink_escapes_root"}]
+    assert [item["relative_path"] for item in source_manifest] == ["python"]
+    with pytest.raises(ValueError, match="未解析项"):
+        apply_folder_plan(plan_dir)
+
+
+def test_plan_folder_sync_rejects_absolute_symlink_outside_root(tmp_path: Path) -> None:
+    source_root = tmp_path / "source"
+    target_root = tmp_path / "target"
+    review_root = tmp_path / "review"
+    logs_root = tmp_path / "logs"
+    outside = tmp_path / "outside.txt"
+    outside.write_text("must not enter the sync plan", encoding="utf-8")
+    source_root.mkdir()
+    target_root.mkdir()
+    os.symlink(outside, source_root / "escape.txt")
+
+    plan_dir = plan_folder_sync(
+        source_root=source_root,
+        target_root=target_root,
+        review_root=review_root,
+        logs_root=logs_root,
+        plan_id="todo-plan-absolute-symlink-escape",
+    )
+
+    unresolved = _read_json(plan_dir / "unresolved.json")["items"]
+    assert unresolved == [{"side": "source", "path": "escape.txt", "reason": "symlink_escapes_root"}]
+
+
 def test_plan_records_file_provider_error_and_apply_fails_closed(tmp_path: Path, monkeypatch) -> None:
     source_root = tmp_path / "source"
     target_root = tmp_path / "target"
