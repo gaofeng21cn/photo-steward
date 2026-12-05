@@ -8,6 +8,11 @@
 
 <p align="center"><a href="./README.md">English</a> | <strong>中文</strong></p>
 
+<p align="center">
+  <a href="https://github.com/gaofeng21cn/photo-steward/releases/latest"><img src="https://img.shields.io/github/v/release/gaofeng21cn/photo-steward?label=Latest%20release" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/macOS-13%2B-blue?logo=apple&logoColor=white" alt="macOS 13+">
+</p>
+
 <h1 align="center">Photo Steward</h1>
 
 <p align="center"><strong>面向 macOS 的受控照片镜像与备份协调器</strong></p>
@@ -58,9 +63,34 @@ Photo Steward 用来协调本机 macOS Photos 图库、iCloud Photos 与 NAS 镜
 
 ### 快速开始
 
-日常使用只需要安装正式 App。前往
-[Photo Steward 最新发布页](https://github.com/gaofeng21cn/photo-steward/releases/latest)
-下载 ZIP，解压后将 `Photo Steward.app` 移入 `~/Applications` 并打开。
+Photo Steward 提供两种初次安装方式。
+
+**方式 A：Homebrew（推荐）**
+
+```bash
+brew tap gaofeng21cn/one-person-lab
+brew install --cask photo-steward
+open -a "Photo Steward"
+```
+
+**方式 B：固定直链下载 DMG**
+
+从
+[`releases/latest/download/Photo-Steward.dmg`](https://github.com/gaofeng21cn/photo-steward/releases/latest/download/Photo-Steward.dmg)
+下载通用架构、已签名并完成公证的磁盘镜像，同时下载
+[`Photo-Steward.dmg.sha256`](https://github.com/gaofeng21cn/photo-steward/releases/latest/download/Photo-Steward.dmg.sha256)；
+也可以前往[最新发布页](https://github.com/gaofeng21cn/photo-steward/releases/latest)下载。
+校验下载文件：
+
+```bash
+shasum -a 256 -c Photo-Steward.dmg.sha256
+```
+
+校验通过后，将 `Photo Steward.app` 拖入 `/Applications` 并打开，完成首次向导。
+之后可在应用内通过 Sparkle 2 的“检查更新…”升级，或在使用 Homebrew 安装时运行
+`brew upgrade --cask photo-steward`。
+
+无论选择哪种方式，首次向导中都需要选择：
 
 首次启动时，App 会先自动查找 `~/Pictures` 下的 Photos 图库；如果本机有多个图库，
 可以点击“更改”。你只需选择已经挂载的 NAS 照片镜像目录。完成初始化后，仍可在
@@ -156,7 +186,8 @@ photo-steward plan-job
 
 ## 当前版本
 
-`v0.4.2` 是当前正式发布的一体化 macOS 版本。通用架构 App 已内置 CLI 运行环境、
+Photo Steward 的 Python 包与通用架构 macOS App 使用同一产品版本号。App 归档与
+OCI Package 是同一版本的两种安装形式，均由同一标签的源码构建。通用架构 App 已内置 CLI 运行环境、
 内置通用架构 `osxphotos` 图库后端、Codex Skill、首次启动向导、App 内 NAS 配置和可逐项查看的
 照片计划。公开下载包已使用 Apple Developer ID 签名，完成 Apple 公证并附加票据，
 可通过 Gatekeeper 验证。普通用户只需要从最新发布页安装 App；源码仓库和 checkout
