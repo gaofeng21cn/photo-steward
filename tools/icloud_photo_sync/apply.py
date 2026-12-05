@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from datetime import date
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 from typing import Callable
 
 from .utils import file_state_token, sha256_file
@@ -132,5 +133,15 @@ def execute_apply(
     )
     receipt["status"] = "success" if incomplete_count == 0 else "partial"
     receipt_path = plan_dir / "apply_receipt.json"
-    receipt_path.write_text(json.dumps(receipt, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    with NamedTemporaryFile(
+        mode="w",
+        encoding="utf-8",
+        dir=plan_dir,
+        prefix=".apply_receipt.json.",
+        suffix=".tmp",
+        delete=False,
+    ) as handle:
+        handle.write(json.dumps(receipt, ensure_ascii=False, indent=2) + "\n")
+        temporary = Path(handle.name)
+    os.replace(temporary, receipt_path)
     return receipt
