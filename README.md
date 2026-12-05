@@ -8,6 +8,11 @@
 
 <p align="center"><strong>English</strong> | <a href="./README.zh-CN.md">中文</a></p>
 
+<p align="center">
+  <a href="https://github.com/gaofeng21cn/photo-steward/releases/latest"><img src="https://img.shields.io/github/v/release/gaofeng21cn/photo-steward?label=Latest%20release" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/macOS-13%2B-blue?logo=apple&logoColor=white" alt="macOS 13+">
+</p>
+
 <h1 align="center">Photo Steward</h1>
 
 <p align="center"><strong>Guarded photo mirroring for macOS</strong></p>
@@ -73,10 +78,35 @@ is [`config/photo-steward.example.toml`](./config/photo-steward.example.toml).
 
 ### Quick start
 
-For normal use, download the latest
-[Photo Steward release](https://github.com/gaofeng21cn/photo-steward/releases/latest),
-unzip it, and move `Photo Steward.app` to `~/Applications`. Open the app and
-choose:
+Photo Steward offers two paths for the first installation.
+
+**Method A: Homebrew (recommended)**
+
+```bash
+brew tap gaofeng21cn/one-person-lab
+brew install --cask photo-steward
+open -a "Photo Steward"
+```
+
+**Method B: Direct DMG from the fixed release link**
+
+Download the universal, signed, and notarized disk image from
+[`releases/latest/download/Photo-Steward.dmg`](https://github.com/gaofeng21cn/photo-steward/releases/latest/download/Photo-Steward.dmg),
+along with
+[`Photo-Steward.dmg.sha256`](https://github.com/gaofeng21cn/photo-steward/releases/latest/download/Photo-Steward.dmg.sha256),
+or visit the [latest release page](https://github.com/gaofeng21cn/photo-steward/releases/latest).
+Verify the download:
+
+```bash
+shasum -a 256 -c Photo-Steward.dmg.sha256
+```
+
+After verification, drag `Photo Steward.app` to `/Applications` and open it to
+complete the first-run wizard. Later, use **Check for Updates…** in the app
+(Sparkle 2), or run `brew upgrade --cask photo-steward` for a Homebrew
+installation.
+
+For either method, choose in the first-run wizard:
 
 1. the local Photos library;
 2. the mounted NAS photo mirror directory.
