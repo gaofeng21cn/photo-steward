@@ -48,6 +48,7 @@ jobs:
       volume_name: "Photo Steward"
       bundle_id: com.photosteward.photo-center
       display_name: "Photo Steward"
+      brew_cask: photo-steward
       expected_team_id: SVVC4TA784
       signing_identity: "Developer ID Application: FENG GAO (SVVC4TA784)"
       expected_feed_url: "https://github.com/gaofeng21cn/photo-steward/releases/latest/download/appcast.xml"
@@ -82,10 +83,14 @@ jobs:
           set -euo pipefail
           version="${GITHUB_REF_NAME#v}"
           (cd dist && sha256sum --check Photo-Steward.dmg.sha256)
-          printf 'Signed and notarized universal macOS App for Photo Steward %s with Sparkle 2 in-app automatic updates.\n\nSource commit: %s. The OPL Package uses the same product version and source tag.\n' "$version" "$GITHUB_SHA" > "$RUNNER_TEMP/release-notes.md"
+          notes_file="dist/release-notes.md"
+          if [ ! -s "$notes_file" ]; then
+            notes_file="$RUNNER_TEMP/release-notes.md"
+            printf '## 更新亮点\n\n- 例行版本更新与签名公证产物同步。\n' > "$notes_file"
+          fi
           gh release create "$GITHUB_REF_NAME" --verify-tag \
             --title "Photo Steward $version" \
-            --notes-file "$RUNNER_TEMP/release-notes.md" \
+            --notes-file "$notes_file" \
             dist/Photo-Steward.dmg \
             dist/Photo-Steward.dmg.sha256 \
             dist/appcast.xml
@@ -124,3 +129,9 @@ jobs:
           assert enc.attrib.get('length') == str(Path('dist/Photo-Steward.dmg').stat().st_size)
           assert enc.attrib.get(f'{{{sparkle_ns}}}edSignature')
           PY
+      - name: Notify Homebrew Tap Cask Sync
+        uses: gaofeng21cn/opl-release/.github/actions/notify-homebrew-tap@v1
+        with:
+          target: photo-steward
+          release_tag: ${{ github.ref_name }}
+          dispatch_token: ${{ secrets.OPL_HOMEBREW_TAP_TOKEN }}

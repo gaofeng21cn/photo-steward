@@ -1,0 +1,39 @@
+{
+  "schema_version": "opl.release.v1",
+  "subject_id": "photo-steward",
+  "kind": "product",
+  "repository": "gaofeng21cn/photo-steward",
+  "schedule": "manual",
+  "trigger": "tag",
+  "tag_prefix": "v",
+  "delivery_paths": [
+    "app",
+    "photo_steward",
+    "scripts",
+    "pyproject.toml",
+    "opl-package.json",
+    ".github/workflows/release.yml"
+  ],
+  "version_files": [
+    {
+      "path": "pyproject.toml",
+      "kind": "toml_project"
+    },
+    {
+      "path": "app/PhotoCenterMenuBar/Info.plist",
+      "kind": "plist_bundle"
+    }
+  ],
+  "lanes": [
+    {
+      "lane": "macos-sparkle",
+      "workflow": "release.yml",
+      "primary": true,
+      "match": "tag",
+      "channel": {
+        "kind": "github_release",
+        "asset_pattern": "Photo-Steward\\.dmg"
+      }
+    }
+  ]
+}
