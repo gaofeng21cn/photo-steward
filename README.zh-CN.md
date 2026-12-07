@@ -26,6 +26,14 @@ Photo Steward 用来协调本机 macOS Photos 图库、iCloud Photos 与 NAS 镜
 
 `photo-steward` 是 CLI 与 Codex Skill 的唯一标识。为避免破坏已有脚本，仍保留 CLI `icloud-photo-sync` 作为兼容名称。
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/photo-steward-overview-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/branding/photo-steward-overview.png" />
+    <img src="assets/branding/photo-steward-overview.png" alt="Photo Steward 受控照片镜像流程总览" width="100%" />
+  </picture>
+</p>
+
 ## 面向用户
 
 ### 它解决什么问题

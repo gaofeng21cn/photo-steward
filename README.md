@@ -31,6 +31,14 @@ reverse-sync client, or general digital-asset manager.
 `photo-steward` is the CLI and Codex Skill identifier. Existing scripts may
 continue using the `icloud-photo-sync` CLI compatibility name.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/photo-steward-overview-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/branding/photo-steward-overview.png" />
+    <img src="assets/branding/photo-steward-overview.png" alt="Photo Steward guarded mirror workflow" width="100%" />
+  </picture>
+</p>
+
 ## For Users
 
 ### What it protects
