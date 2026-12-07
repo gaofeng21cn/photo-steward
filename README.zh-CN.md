@@ -1,8 +1,8 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/photo-steward-logo-dark.png" />
-    <source media="(prefers-color-scheme: light)" srcset="assets/branding/photo-steward-logo.png" />
-    <img src="assets/branding/photo-steward-logo.png" alt="Photo Steward logo" width="132" />
+    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/photo-steward-logo-dark.webp" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/branding/photo-steward-logo.webp" />
+    <img src="assets/branding/photo-steward-logo.webp" alt="Photo Steward logo" width="132" decoding="async" />
   </picture>
 </p>
 
@@ -28,9 +28,9 @@ Photo Steward 用来协调本机 macOS Photos 图库、iCloud Photos 与 NAS 镜
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/photo-steward-overview-dark.png" />
-    <source media="(prefers-color-scheme: light)" srcset="assets/branding/photo-steward-overview.png" />
-    <img src="assets/branding/photo-steward-overview.png" alt="Photo Steward 受控照片镜像流程总览" width="100%" />
+    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/photo-steward-overview-dark.webp" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/branding/photo-steward-overview.webp" />
+    <img src="assets/branding/photo-steward-overview.webp" alt="Photo Steward 受控照片镜像流程总览" width="100%" decoding="async" loading="lazy" />
   </picture>
 </p>
 
