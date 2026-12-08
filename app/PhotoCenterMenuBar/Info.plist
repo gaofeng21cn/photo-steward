@@ -2,10 +2,23 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>CFBundleAllowMixedLocalizations</key>
+	<true/>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>zh-Hans</string>
 	<key>CFBundleDisplayName</key>
 	<string>Photo Steward</string>
 	<key>CFBundleIdentifier</key>
 	<string>com.photosteward.photo-center</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>zh-Hans</string>
+		<string>zh_CN</string>
+		<string>zh-Hant</string>
+		<string>zh_TW</string>
+		<string>zh_HK</string>
+		<string>en</string>
+	</array>
 	<key>CFBundleExecutable</key>
 	<string>PhotoCenterMenuBar</string>
 	<key>CFBundleName</key>
