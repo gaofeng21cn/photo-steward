@@ -17,6 +17,7 @@ ACTUAL_FEED_URL="$(/usr/bin/plutil -extract SUFeedURL raw "$INFO_PLIST")"
 ACTUAL_PUBLIC_KEY="$(/usr/bin/plutil -extract SUPublicEDKey raw "$INFO_PLIST")"
 ACTUAL_AUTO_CHECKS="$(/usr/bin/plutil -extract SUEnableAutomaticChecks raw "$INFO_PLIST")"
 ACTUAL_AUTO_UPDATE="$(/usr/bin/plutil -extract SUAutomaticallyUpdate raw "$INFO_PLIST")"
+ACTUAL_MIXED_L10N="$(/usr/bin/plutil -extract CFBundleAllowMixedLocalizations raw "$INFO_PLIST")"
 ACTUAL_VERSION="$(/usr/bin/plutil -extract CFBundleShortVersionString raw "$INFO_PLIST")"
 ACTUAL_BUILD="$(/usr/bin/plutil -extract CFBundleVersion raw "$INFO_PLIST")"
 ACTUAL_MIN_SYS="$(/usr/bin/plutil -extract LSMinimumSystemVersion raw "$INFO_PLIST")"
@@ -33,6 +34,10 @@ if [[ "$ACTUAL_AUTO_UPDATE" != "false" ]]; then
   echo "Expected SUAutomaticallyUpdate=false, got ${ACTUAL_AUTO_UPDATE:-none}" >&2
   exit 1
 fi
+if [[ "$ACTUAL_MIXED_L10N" != "true" ]]; then
+  echo "Expected CFBundleAllowMixedLocalizations=true, got ${ACTUAL_MIXED_L10N:-none}" >&2
+  exit 1
+fi
 if [[ ! "$ACTUAL_BUILD" =~ ^[1-9][0-9]*$ ]]; then
   echo "Expected positive monotonic integer CFBundleVersion, got ${ACTUAL_BUILD:-none}" >&2
   exit 1
@@ -41,13 +46,23 @@ if [[ -z "$ACTUAL_MIN_SYS" ]]; then
   echo "LSMinimumSystemVersion is required for Sparkle appcast generation." >&2
   exit 1
 fi
-/usr/bin/python3 - "$ACTUAL_PUBLIC_KEY" <<'PY'
+/usr/bin/python3 - "$ACTUAL_PUBLIC_KEY" "$INFO_PLIST" <<'PY'
 import base64
+import plistlib
+from pathlib import Path
 import sys
 
 raw = base64.b64decode(sys.argv[1], validate=True)
 if len(raw) != 32:
     raise SystemExit(f"Expected 32-byte Ed25519 public key, got {len(raw)} bytes")
+
+info = plistlib.loads(Path(sys.argv[2]).read_bytes())
+region = info.get("CFBundleDevelopmentRegion")
+if not isinstance(region, str) or not region.strip():
+    raise SystemExit("Expected non-empty CFBundleDevelopmentRegion in Info.plist")
+localizations = info.get("CFBundleLocalizations")
+if not isinstance(localizations, list) or not {"zh-Hans", "zh_CN", "en"}.issubset(localizations):
+    raise SystemExit("Expected CFBundleLocalizations in Info.plist to contain zh-Hans, zh_CN, and en")
 PY
 
 # 3. AppUpdater and UI must expose native Sparkle in-app updates.
