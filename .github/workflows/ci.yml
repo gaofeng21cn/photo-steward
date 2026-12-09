@@ -11,8 +11,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  python-and-contracts:
-    name: Python Tests & Version Gate
+  preflight:
+    name: Version, TCC & Package Gate
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -23,18 +23,20 @@ jobs:
         run: |
           python3 scripts/sync_version.py --check
           python3 scripts/materialize_package.py --check
-      - name: Install package and run pytest suite
-        run: |
-          python3 -m pip install --upgrade pip
-          python3 -m pip install pytest PyYAML .
-          PYTHONPATH=.:tests pytest -q
 
-  macos-app:
-    name: macOS Menu Bar Build & Contract Tests
+  macos:
+    name: macOS Pytest, Contracts & Swift Build
+    needs: preflight
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
-      - name: Run version, Sparkle, and menu bar contract checks
+      - name: Run Python test suite in macOS virtualenv
+        run: |
+          python3 -m venv "$RUNNER_TEMP/pytest-venv"
+          "$RUNNER_TEMP/pytest-venv/bin/python" -m pip install --quiet --upgrade pip
+          "$RUNNER_TEMP/pytest-venv/bin/python" -m pip install --quiet pytest PyYAML .
+          PYTHONPATH=.:tests "$RUNNER_TEMP/pytest-venv/bin/python" -m pytest tests -q
+      - name: Run Sparkle, installation, and menu bar contract checks
         run: |
           python3 scripts/sync_version.py --check
           python3 scripts/materialize_package.py --check
