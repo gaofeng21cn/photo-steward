@@ -66,7 +66,7 @@ if not isinstance(localizations, list) or not {"zh-Hans", "zh_CN", "en"}.issubse
 PY
 
 # 3. AppUpdater and UI must expose native Sparkle in-app updates.
-grep -Fq 'opl-mac-menubar-kit' "$PACKAGE_DIR/Package.swift"
+grep -Fq 'opl-menubar-kit' "$PACKAGE_DIR/Package.swift"
 grep -Fq 'OPLAppUpdater' "$PACKAGE_DIR/Sources/PhotoCenterMenuBar/Services/AppUpdater.swift"
 grep -Fq 'updater.checkForUpdates()' "$PACKAGE_DIR/Sources/PhotoCenterMenuBar/main.swift"
 grep -Fq 'OPLMenuBarFooter' "$PACKAGE_DIR/Sources/PhotoCenterMenuBar/Views/MenuBarPopover.swift"
