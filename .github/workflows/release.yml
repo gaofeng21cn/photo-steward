@@ -135,3 +135,11 @@ jobs:
           target: photo-steward
           release_tag: ${{ github.ref_name }}
           dispatch_token: ${{ secrets.OPL_HOMEBREW_TAP_TOKEN }}
+      - name: Notify Edge Download Mirror Prewarm
+        if: success()
+        continue-on-error: true
+        uses: gaofeng21cn/opl-release/.github/actions/notify-dl-prewarm@v1
+        with:
+          prewarm_token: ${{ secrets.OPL_DL_PREWARM_TOKEN }}
+          source: photo-steward
+          release_tag: ${{ github.ref_name }}
