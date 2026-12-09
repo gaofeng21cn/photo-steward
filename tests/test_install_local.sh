@@ -20,6 +20,6 @@ CONFIG_PATH="$TMP_HOME/Library/Application Support/OPL/config/photo-steward/conf
 [[ -f "$TMP_HOME/Library/Application Support/OPL/config/photo-steward/active-config-path" ]]
 print -r -- "# existing-config-sentinel" >> "$CONFIG_PATH"
 HOME="$TMP_HOME" CODEX_HOME="$TMP_HOME/.codex" "$ROOT_DIR/scripts/install_local.sh" >/dev/null
-rg -Fq '# existing-config-sentinel' "$CONFIG_PATH"
+grep -Fq '# existing-config-sentinel' "$CONFIG_PATH"
 
 print "install_local: primary CLI, legacy CLI wrapper, Skill, and private config installed"

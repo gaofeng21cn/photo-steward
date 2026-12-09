@@ -36,12 +36,13 @@ jobs:
           "$RUNNER_TEMP/pytest-venv/bin/python" -m pip install --quiet --upgrade pip
           "$RUNNER_TEMP/pytest-venv/bin/python" -m pip install --quiet pytest PyYAML .
           PYTHONPATH=.:tests "$RUNNER_TEMP/pytest-venv/bin/python" -m pytest tests -q
+      - name: Build PhotoCenterMenuBar Swift target
+        run: swift build --package-path app/PhotoCenterMenuBar
       - name: Run Sparkle, installation, and menu bar contract checks
         run: |
+          export PATH="$RUNNER_TEMP/pytest-venv/bin:$PATH"
           python3 scripts/sync_version.py --check
           python3 scripts/materialize_package.py --check
           zsh tests/test_menu_bar_app.sh
           zsh tests/test_install_local.sh
           zsh tests/test_sparkle_updater_contract.sh
-      - name: Build PhotoCenterMenuBar Swift target
-        run: swift build --package-path app/PhotoCenterMenuBar
