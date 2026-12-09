@@ -272,6 +272,7 @@ private struct PhotoSidebarFooterModifier: ViewModifier {
 
     @ViewBuilder
     func body(content: Content) -> some View {
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             content.safeAreaBar(edge: .bottom, alignment: .leading, spacing: 0) {
                 footerContent
@@ -283,5 +284,12 @@ private struct PhotoSidebarFooterModifier: ViewModifier {
                     .overlay(alignment: .top) { Divider() }
             }
         }
+        #else
+        content.safeAreaInset(edge: .bottom, spacing: 0) {
+            footerContent
+                .background(.bar)
+                .overlay(alignment: .top) { Divider() }
+        }
+        #endif
     }
 }
