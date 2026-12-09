@@ -44,7 +44,7 @@ cache_dir = "{root / 'cache'}"
 
 def test_default_config_path_is_outside_the_repository(tmp_path: Path) -> None:
     path = default_config_path(tmp_path)
-    assert path == tmp_path / "Library" / "Application Support" / "Photo Steward" / "config.toml"
+    assert path == tmp_path / "Library" / "Application Support" / "OPL" / "config" / "photo-steward" / "config.toml"
 
 
 def test_load_config_derives_runtime_and_database_paths(tmp_path: Path) -> None:
@@ -190,3 +190,28 @@ def test_first_run_setup_writes_private_profile_from_two_paths(tmp_path: Path, m
     assert config.receipts_root == nas_mount / "PhotoSteward_Receipts"
     assert config.expected_filesystem == "smbfs"
     assert config_path.with_name("active-config-path").read_text(encoding="utf-8") == f"{config_path}\n"
+
+
+def test_resolve_config_path_losslessly_adopts_legacy_config_while_preserving_runtime(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.delenv(CONFIG_ENV_VAR, raising=False)
+    monkeypatch.delenv(LEGACY_CONFIG_ENV_VAR, raising=False)
+    legacy_dir = tmp_path / "Library" / "Application Support" / "Photo Steward"
+    runtime_dir = legacy_dir / "runtime" / "current"
+    runtime_dir.mkdir(parents=True)
+    (runtime_dir / ".installed").write_text("Photo Steward 0.4.24\n", encoding="utf-8")
+
+    legacy_cfg = legacy_dir / "config.toml"
+    _write_config(legacy_cfg, tmp_path)
+    legacy_cfg.chmod(0o600)
+    (legacy_dir / "active-config-path").write_text(f"{legacy_cfg}\n", encoding="utf-8")
+
+    resolved = resolve_config_path(home=tmp_path)
+    canonical_cfg = default_config_path(tmp_path)
+    assert resolved == canonical_cfg
+    assert canonical_cfg.is_file()
+    assert stat.S_IMODE(canonical_cfg.stat().st_mode) == 0o600
+    assert canonical_cfg.with_name("active-config-path").read_text(encoding="utf-8") == f"{canonical_cfg}\n"
+    assert canonical_cfg.with_name("migration-receipt.json").is_file()
+    assert (runtime_dir / ".installed").is_file()

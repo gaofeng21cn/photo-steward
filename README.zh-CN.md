@@ -64,7 +64,7 @@ Photo Steward 用来协调本机 macOS Photos 图库、iCloud Photos 与 NAS 镜
 私有配置文件默认位于：
 
 ```text
-~/Library/Application Support/Photo Steward/config.toml
+~/Library/Application Support/OPL/config/photo-steward/config.toml
 ```
 
 该文件会以 `0600` 权限创建。密码和令牌应交给 macOS Keychain、NAS 挂载机制或备份工具自己的凭据存储，而不是写进配置文件。可提交的脱敏示例见 [`config/photo-steward.example.toml`](./config/photo-steward.example.toml)。

@@ -77,7 +77,7 @@ following remain on the user's Mac or NAS and must never be committed:
 The private configuration lives at:
 
 ```text
-~/Library/Application Support/Photo Steward/config.toml
+~/Library/Application Support/OPL/config/photo-steward/config.toml
 ```
 
 It is created with mode `0600`. Use macOS Keychain, the NAS mount mechanism,

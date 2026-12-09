@@ -338,6 +338,7 @@ def inspect(home: Path, codex_home: Path, app_paths: list[Path] | None = None) -
         ),
         "active_installation_status": selection_status,
         "data_preserved": [
+            str(home / "Library/Application Support/OPL/config/photo-steward/config.toml"),
             str(home / "Library/Application Support/Photo Steward/config.toml"),
             "Photos library",
             "NAS mirror",

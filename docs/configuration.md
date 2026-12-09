@@ -9,7 +9,7 @@ all call the CLI rather than interpreting paths independently.
 The default private configuration is:
 
 ```text
-~/Library/Application Support/Photo Steward/config.toml
+~/Library/Application Support/OPL/config/photo-steward/config.toml
 ```
 
 Locate, initialize, validate, and then verify it with:

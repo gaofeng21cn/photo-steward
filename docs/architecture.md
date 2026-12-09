@@ -54,7 +54,7 @@ NAS worker never uses `rsync --delete`, and retention remains audit-only unless
 ## Configuration and distribution boundary
 
 The default private config is
-`~/Library/Application Support/Photo Steward/config.toml`; it contains paths
+`~/Library/Application Support/OPL/config/photo-steward/config.toml`; it contains paths
 and policy but no credentials. Runtime state, caches, plans, receipts, and logs
 stay outside Git. See [`configuration.md`](./configuration.md).
 

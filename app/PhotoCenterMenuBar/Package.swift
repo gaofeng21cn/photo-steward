@@ -9,7 +9,7 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.10.1"),
-        .package(url: "https://github.com/gaofeng21cn/opl-menubar-kit", from: "0.10.0")
+        .package(url: "https://github.com/gaofeng21cn/opl-menubar-kit", from: "0.10.1")
     ],
     targets: [
         .executableTarget(

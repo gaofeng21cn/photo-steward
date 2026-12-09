@@ -14,10 +14,10 @@ HOME="$TMP_HOME" CODEX_HOME="$TMP_HOME/.codex" "$ROOT_DIR/scripts/install_local.
 [[ "$(readlink "$TMP_HOME/.codex/skills/photo-steward")" == "$TMP_HOME/Library/Application Support/Photo Steward/runtime/current/skills/photo-steward" ]]
 [[ ! -e "$TMP_HOME/.codex/skills/icloud-photo-center" ]]
 
-CONFIG_PATH="$TMP_HOME/Library/Application Support/Photo Steward/config.toml"
+CONFIG_PATH="$TMP_HOME/Library/Application Support/OPL/config/photo-steward/config.toml"
 [[ -f "$CONFIG_PATH" ]]
 [[ "$(stat -f '%Lp' "$CONFIG_PATH")" == "600" ]]
-[[ -f "$TMP_HOME/Library/Application Support/Photo Steward/active-config-path" ]]
+[[ -f "$TMP_HOME/Library/Application Support/OPL/config/photo-steward/active-config-path" ]]
 print -r -- "# existing-config-sentinel" >> "$CONFIG_PATH"
 HOME="$TMP_HOME" CODEX_HOME="$TMP_HOME/.codex" "$ROOT_DIR/scripts/install_local.sh" >/dev/null
 rg -Fq '# existing-config-sentinel' "$CONFIG_PATH"

@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import OPLMacMenuBarKit
 import Photos
 import SwiftUI
 
@@ -84,6 +85,10 @@ final class PhotoStewardRuntimeController: ObservableObject {
     }
 
     init() {
+        if Bundle.main.bundleURL.pathExtension == "app" {
+            _ = OPLPaths.pruneLogs(slug: "photo-steward")
+            _ = OPLLegacyHygiene.sweepStaleApplicationStaging()
+        }
         prepare()
     }
 

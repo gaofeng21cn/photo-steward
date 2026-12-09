@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
+import json
 import os
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -14,6 +17,8 @@ from .mounts import inspect_mount
 
 
 APP_NAME = "Photo Steward"
+OPL_SLUG = "photo-steward"
+OPL_CACHE_BUNDLE_ID = "com.onepersonlab.photo-steward"
 CONFIG_ENV_VAR = "PHOTO_STEWARD_CONFIG"
 LEGACY_CONFIG_ENV_VAR = "ICLOUD_PHOTO_SYNC_CONFIG"
 SCHEMA_VERSION = 1
@@ -48,8 +53,8 @@ receipts_root = "/Volumes/your-nas/PhotoSteward_Receipts"
 expected_filesystem = "smbfs"
 
 [runtime]
-state_dir = "~/Library/Application Support/Photo Steward/state"
-cache_dir = "~/Library/Caches/Photo Steward"
+state_dir = "~/Library/Application Support/OPL/state/photo-steward"
+cache_dir = "~/Library/Caches/com.onepersonlab.photo-steward"
 # Optional compatibility overrides for a pre-existing state layout:
 # state_db = "~/Library/Application Support/Photo Steward/state/state.sqlite3"
 # status_dir = "~/Library/Application Support/Photo Steward/status"
@@ -125,29 +130,121 @@ class PhotoStewardConfig:
         }
 
 
-def default_config_path(home: Path | None = None) -> Path:
+def _opl_family_root(user_home: Path) -> Path:
+    override = os.environ.get("OPL_HOME", "").strip()
+    if override and user_home == Path.home():
+        return Path(os.path.expanduser(override))
+    return user_home / "Library" / "Application Support" / "OPL"
+
+
+def opl_config_dir(home: Path | None = None) -> Path:
+    user_home = Path.home() if home is None else home
+    override = os.environ.get("OPL_CONFIG_HOME", "").strip()
+    if override and user_home == Path.home():
+        return Path(os.path.expanduser(override)) / OPL_SLUG
+    return _opl_family_root(user_home) / "config" / OPL_SLUG
+
+
+def opl_state_dir(home: Path | None = None) -> Path:
+    user_home = Path.home() if home is None else home
+    override = os.environ.get("OPL_STATE_HOME", "").strip()
+    if override and user_home == Path.home():
+        return Path(os.path.expanduser(override)) / OPL_SLUG
+    return _opl_family_root(user_home) / "state" / OPL_SLUG
+
+
+def opl_cache_dir(home: Path | None = None) -> Path:
+    user_home = Path.home() if home is None else home
+    override = os.environ.get("OPL_CACHE_HOME", "").strip()
+    if override and user_home == Path.home():
+        return Path(os.path.expanduser(override)) / OPL_SLUG
+    return user_home / "Library" / "Caches" / OPL_CACHE_BUNDLE_ID
+
+
+def opl_logs_dir(home: Path | None = None) -> Path:
+    user_home = Path.home() if home is None else home
+    override = os.environ.get("OPL_LOG_HOME", "").strip()
+    if override and user_home == Path.home():
+        return Path(os.path.expanduser(override)) / OPL_SLUG
+    return user_home / "Library" / "Logs" / "OPL" / OPL_SLUG
+
+
+def legacy_config_path(home: Path | None = None) -> Path:
     user_home = Path.home() if home is None else home
     return user_home / "Library" / "Application Support" / APP_NAME / "config.toml"
+
+
+def default_config_path(home: Path | None = None) -> Path:
+    return opl_config_dir(home) / "config.toml"
 
 
 def active_config_path_file(home: Path | None = None) -> Path:
     return default_config_path(home).with_name("active-config-path")
 
 
-def resolve_config_path(explicit_path: Path | None = None) -> Path:
+def adopt_legacy_config(home: Path | None = None) -> Path | None:
+    """Losslessly migrate legacy Photo Steward/config.toml to OPL/config/photo-steward while leaving runtime/ intact."""
+    canonical = default_config_path(home)
+    legacy = legacy_config_path(home)
+    if canonical.exists() or not legacy.is_file():
+        return None
+    try:
+        canonical.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        shutil.copy2(legacy, canonical)
+        canonical.chmod(0o600)
+        legacy_pointer = legacy.with_name("active-config-path")
+        canonical_pointer = canonical.with_name("active-config-path")
+        if legacy_pointer.is_file() and not canonical_pointer.exists():
+            raw_target = legacy_pointer.read_text(encoding="utf-8").strip()
+            target_str = str(canonical) if raw_target == str(legacy) else raw_target
+            canonical_pointer.write_text(f"{target_str}\n", encoding="utf-8")
+            canonical_pointer.chmod(0o600)
+        receipt_path = canonical.with_name("migration-receipt.json")
+        receipt = {
+            "schemaVersion": 1,
+            "slug": OPL_SLUG,
+            "kind": "config",
+            "sourcePaths": [str(legacy)],
+            "destinationPath": str(canonical.parent),
+            "migratedEntries": 1,
+            "migratedBytes": canonical.stat().st_size,
+            "compatibilitySymlinkCreated": False,
+            "adoptedAt": datetime.now(timezone.utc).isoformat(),
+        }
+        receipt_path.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+        receipt_path.chmod(0o600)
+        return canonical
+    except OSError:
+        return None
+
+
+def resolve_config_path(explicit_path: Path | None = None, *, home: Path | None = None) -> Path:
     if explicit_path is not None:
         return _expand_path(explicit_path, "--config")
     for environment_name in (CONFIG_ENV_VAR, LEGACY_CONFIG_ENV_VAR):
         environment_path = os.environ.get(environment_name)
         if environment_path:
             return _expand_path(environment_path, environment_name)
-    active_path_file = active_config_path_file()
+    adopt_legacy_config(home)
+    active_path_file = active_config_path_file(home) if home is not None else active_config_path_file()
     if active_path_file.exists():
         try:
             return _expand_path(active_path_file.read_text(encoding="utf-8"), str(active_path_file))
         except OSError as exc:
             raise ConfigError(f"cannot read active configuration path {active_path_file}: {exc}") from exc
-    return default_config_path()
+    legacy_pointer = legacy_config_path(home).with_name("active-config-path")
+    if legacy_pointer.exists():
+        try:
+            return _expand_path(legacy_pointer.read_text(encoding="utf-8"), str(legacy_pointer))
+        except OSError as exc:
+            raise ConfigError(f"cannot read active configuration path {legacy_pointer}: {exc}") from exc
+    canonical = default_config_path(home) if home is not None else default_config_path()
+    if canonical.exists():
+        return canonical
+    legacy = legacy_config_path(home)
+    if legacy.exists():
+        return legacy
+    return canonical
 
 
 def activate_config(path: Path) -> Path:
@@ -201,8 +298,13 @@ def write_setup_config(
     _ensure_within_mount(nas_photos, mount_root, "mirror.photos_root")
     quarantine_root = mount_root / "PhotoSteward_Quarantine"
     receipts_root = mount_root / "PhotoSteward_Receipts"
-    state_dir = default_config_path().parent / "state"
-    cache_dir = Path.home() / "Library" / "Caches" / APP_NAME
+    canonical_default = default_config_path()
+    if resolved_path == canonical_default:
+        state_dir = opl_state_dir()
+        cache_dir = opl_cache_dir()
+    else:
+        state_dir = resolved_path.parent / "state"
+        cache_dir = opl_cache_dir()
     payload = f"""# Photo Steward local configuration.
 # Generated by the Photo Steward first-run setup wizard.
 schema_version = 1
