@@ -2,7 +2,7 @@
   "schema_version": "opl.package.v2",
   "identity": {
     "id": "photo-steward",
-    "version": "0.5.1",
+    "version": "0.6.0",
     "intent": "app",
     "name": {
       "zh-CN": "Photo Steward",
@@ -28,7 +28,7 @@
       {
         "id": "photo-steward",
         "path": "./skills/photo-steward",
-        "exposure": "default"
+        "exposure": "opt_in"
       }
     ],
     "module_ids": [

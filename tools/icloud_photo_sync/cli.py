@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 from contextlib import redirect_stdout
 import json
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -26,6 +27,11 @@ from .jobs import (
     run_todo_plan_job,
 )
 from .mounts import MountContractError, inspect_mount
+from .modern_ops import (
+    generate_immich_readonly_preset,
+    probe_photos_library_watermark,
+    scrub_mirror_shard,
+)
 from .onedrive import run_onedrive_backup
 from .plan_details import build_plan_details
 from .review import apply_reviewed_plan, plan_view, status_view
@@ -406,6 +412,34 @@ def build_parser() -> argparse.ArgumentParser:
     todo_plan_job_parser.add_argument("--status-dir", type=Path)
     todo_plan_job_parser.add_argument("--plan-id")
 
+    watermark_parser = subparsers.add_parser(
+        "watermark",
+        help="probe Photos.sqlite ZGENERICASSET change watermark read-only to skip unchanged full scans",
+    )
+    watermark_parser.add_argument("--library-path", type=Path)
+    watermark_parser.add_argument("--db-path", type=Path)
+    watermark_parser.add_argument("--state-file", type=Path)
+    watermark_parser.add_argument("--record", action="store_true")
+    watermark_parser.add_argument("--json", action="store_true")
+
+    scrub_parser = subparsers.add_parser(
+        "scrub",
+        help="verify a deterministic shard (INDEX/TOTAL) of NAS mirror files",
+    )
+    scrub_parser.add_argument("--mirror-root", type=Path)
+    scrub_parser.add_argument("--shard", default="0/7")
+    scrub_parser.add_argument("--manifest", type=Path)
+    scrub_parser.add_argument("--json", action="store_true")
+
+    immich_parser = subparsers.add_parser(
+        "immich-preset",
+        help="generate a strict read-only (:ro) Immich External Library compose override",
+    )
+    immich_parser.add_argument("--mirror-root", type=Path, required=True)
+    immich_parser.add_argument("--container-path", default="/usr/src/app/external/icloud-mirror")
+    immich_parser.add_argument("--out", type=Path)
+    immich_parser.add_argument("--json", action="store_true")
+
     return parser
 
 
@@ -425,6 +459,41 @@ def main(argv: list[str] | None = None) -> int:
         try:
             return _handle_config_command(args)
         except ConfigError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+
+    if args.command == "immich-preset":
+        preset = generate_immich_readonly_preset(args.mirror_root, container_mount_path=args.container_path)
+        if args.out is not None:
+            args.out.parent.mkdir(parents=True, exist_ok=True)
+            args.out.write_text(preset["compose_override_yaml"], encoding="utf-8")
+            preset["written_to"] = str(args.out)
+        if args.json or args.out is None:
+            print(json.dumps(preset, ensure_ascii=False, indent=2))
+        else:
+            print(args.out)
+        return 0
+
+    if args.command in {"watermark", "scrub"}:
+        try:
+            if args.command == "watermark":
+                target = args.db_path or args.library_path
+                if target is None:
+                    cfg = load_config(resolve_config_path(args.config))
+                    defs = cfg.cli_defaults()
+                    target = defs["db_path"] or defs["library_path"]
+                payload = probe_photos_library_watermark(target, state_file=args.state_file, record=args.record)
+                print(json.dumps(payload, ensure_ascii=False, indent=2))
+                return 0
+            mirror = args.mirror_root
+            if mirror is None:
+                cfg = load_config(resolve_config_path(args.config))
+                mirror = cfg.cli_defaults()["nas_root"]
+            expected = json.loads(args.manifest.read_text(encoding="utf-8")) if args.manifest else None
+            report = scrub_mirror_shard(mirror, shard_spec=args.shard, expected_manifest=expected)
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+            return 0 if report["status"] == "healthy" else 1
+        except (ConfigError, OSError, ValueError, sqlite3.Error) as exc:
             print(str(exc), file=sys.stderr)
             return 2
 
