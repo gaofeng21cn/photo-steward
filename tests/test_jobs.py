@@ -281,3 +281,69 @@ def test_onedrive_job_raises_for_failed_receipt_after_writing_status(tmp_path: P
     assert latest["status"] == "failed"
     assert latest["exit_code"] == 1
     assert latest["receipt_path"] == str(receipt_path)
+
+
+def test_concurrent_status_writes_preserve_all_jobs_and_overview(tmp_path: Path) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    status_dir = tmp_path / "status"
+    plan_dir = tmp_path / "logs" / "plan-concurrent"
+    todo_dir = tmp_path / "todo_logs" / "todo-concurrent"
+    plan_dir.mkdir(parents=True)
+    todo_dir.mkdir(parents=True)
+    (plan_dir / "plan_summary.json").write_text(
+        json.dumps({"mirror_count": 4, "delete_count": 0, "unresolved_count": 0}),
+        encoding="utf-8",
+    )
+    (todo_dir / "plan_summary.json").write_text(
+        json.dumps({"copy_count": 2, "move_count": 1, "unresolved_count": 0}),
+        encoding="utf-8",
+    )
+
+    def run_plan_worker() -> None:
+        run_plan_job(
+            library_path=tmp_path / "lib",
+            db_path=tmp_path / "db",
+            nas_root=tmp_path / "Photos",
+            logs_root=tmp_path / "logs",
+            state_db=tmp_path / "state.db",
+            stage_dir=tmp_path / "stage",
+            status_dir=status_dir,
+            plan_runner=lambda **kwargs: plan_dir,
+        )
+
+    def run_todo_worker() -> None:
+        run_todo_plan_job(
+            source_root=tmp_path / "src",
+            target_root=tmp_path / "dst",
+            review_root=tmp_path / "rev",
+            logs_root=tmp_path / "todo_logs",
+            status_dir=status_dir,
+            plan_runner=lambda **kwargs: todo_dir,
+        )
+
+    def run_failure_worker() -> None:
+        for _ in range(5):
+            record_job_failure(
+                status_dir=status_dir,
+                job_name="onedrive",
+                message="transient timeout",
+                exit_code=1,
+            )
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futures = [
+            pool.submit(run_plan_worker),
+            pool.submit(run_todo_worker),
+            pool.submit(run_failure_worker),
+        ]
+        for fut in futures:
+            fut.result()
+
+    onedrive = json.loads((status_dir / "latest_onedrive.json").read_text(encoding="utf-8"))
+    assert onedrive["consecutive_failures"] == 5
+    overview = (status_dir / "latest_overview.md").read_text(encoding="utf-8")
+    assert "## plan" in overview
+    assert "## todo_plan" in overview
+    assert "## onedrive" in overview
+    assert list(status_dir.glob("*.tmp-*")) == []

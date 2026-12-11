@@ -1,16 +1,61 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
+import fcntl
 import json
 import os
 from datetime import datetime
 from pathlib import Path
-from typing import Callable
+import threading
+from typing import Callable, Iterator
+import uuid
 
 from .deleted_pool import prune_deleted_pool
 from .folder_sync import plan_folder_sync
 from .mounts import inspect_mount
 from .onedrive import run_onedrive_backup
 from .runtime import run_apply, run_plan
+
+_THREAD_LOCK_GUARD = threading.Lock()
+_THREAD_LOCKS: dict[Path, threading.RLock] = {}
+_THREAD_LOCAL = threading.local()
+
+
+def _get_thread_rlock(lock_path: Path) -> threading.RLock:
+    with _THREAD_LOCK_GUARD:
+        lock = _THREAD_LOCKS.get(lock_path)
+        if lock is None:
+            lock = threading.RLock()
+            _THREAD_LOCKS[lock_path] = lock
+        return lock
+
+
+@contextmanager
+def _status_lock(status_dir: Path) -> Iterator[None]:
+    status_dir.mkdir(parents=True, exist_ok=True)
+    lock_path = (status_dir / ".status.lock").resolve()
+    rlock = _get_thread_rlock(lock_path)
+    held: dict[Path, int] = getattr(_THREAD_LOCAL, "held_locks", None)
+    if held is None:
+        held = {}
+        _THREAD_LOCAL.held_locks = held
+    with rlock:
+        depth = held.get(lock_path, 0)
+        if depth > 0:
+            held[lock_path] = depth + 1
+            try:
+                yield
+            finally:
+                held[lock_path] = depth
+            return
+        with lock_path.open("a", encoding="utf-8") as lock_fp:
+            fcntl.flock(lock_fp.fileno(), fcntl.LOCK_EX)
+            held[lock_path] = 1
+            try:
+                yield
+            finally:
+                held.pop(lock_path, None)
+                fcntl.flock(lock_fp.fileno(), fcntl.LOCK_UN)
 
 
 def _json_dumps(payload: dict) -> str:
@@ -35,9 +80,12 @@ def _now_iso() -> str:
 
 def _write_text_atomic(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    temp_path = path.with_name(f".{path.name}.tmp-{os.getpid()}")
-    temp_path.write_text(text, encoding="utf-8")
-    temp_path.replace(path)
+    temp_path = path.with_name(f".{path.name}.tmp-{os.getpid()}-{uuid.uuid4().hex[:8]}")
+    try:
+        temp_path.write_text(text, encoding="utf-8")
+        temp_path.replace(path)
+    finally:
+        temp_path.unlink(missing_ok=True)
 
 
 def _snapshot(payload: dict) -> dict:
@@ -78,11 +126,11 @@ def _merge_status(previous: dict, payload: dict) -> dict:
 
 
 def _write_status(status_dir: Path, job_name: str, payload: dict) -> None:
-    status_dir.mkdir(parents=True, exist_ok=True)
-    path = _status_path(status_dir, job_name)
-    previous = _read_json(path) if path.exists() else {}
-    _write_text_atomic(path, _json_dumps(_merge_status(previous, payload)))
-    write_latest_overview(status_dir)
+    with _status_lock(status_dir):
+        path = _status_path(status_dir, job_name)
+        previous = _read_json(path) if path.exists() else {}
+        _write_text_atomic(path, _json_dumps(_merge_status(previous, payload)))
+        write_latest_overview(status_dir)
 
 
 def record_job_failure(
@@ -171,29 +219,29 @@ def _render_overview(status_dir: Path, heading: str, job_names: tuple[str, ...])
 
 
 def write_latest_overview(status_dir: Path) -> Path:
-    status_dir.mkdir(parents=True, exist_ok=True)
-    overview_path = _overview_path(status_dir)
-    _write_text_atomic(
-        overview_path,
-        _render_overview(
-            status_dir,
-            "iCloud Photo Sync Latest Status",
-            ("plan", "todo_plan", "apply", "deleted_pool", "onedrive"),
-        ),
-    )
-    _write_text_atomic(
-        status_dir / "latest_photo_overview.md",
-        _render_overview(
-            status_dir,
-            "iCloud Photo Center Latest Status",
-            ("plan", "apply", "deleted_pool", "onedrive"),
-        ),
-    )
-    _write_text_atomic(
-        status_dir / "latest_todo_overview.md",
-        _render_overview(status_dir, "ToDo Folder Sync Latest Status", ("todo_plan",)),
-    )
-    return overview_path
+    with _status_lock(status_dir):
+        overview_path = _overview_path(status_dir)
+        _write_text_atomic(
+            overview_path,
+            _render_overview(
+                status_dir,
+                "iCloud Photo Sync Latest Status",
+                ("plan", "todo_plan", "apply", "deleted_pool", "onedrive"),
+            ),
+        )
+        _write_text_atomic(
+            status_dir / "latest_photo_overview.md",
+            _render_overview(
+                status_dir,
+                "iCloud Photo Center Latest Status",
+                ("plan", "apply", "deleted_pool", "onedrive"),
+            ),
+        )
+        _write_text_atomic(
+            status_dir / "latest_todo_overview.md",
+            _render_overview(status_dir, "ToDo Folder Sync Latest Status", ("todo_plan",)),
+        )
+        return overview_path
 
 
 def _inspect_nas_mount(
@@ -212,15 +260,16 @@ def _inspect_nas_mount(
 
 
 def _clear_pending_plan(status_dir: Path, plan_dir: Path) -> None:
-    path = _status_path(status_dir, "plan")
-    if not path.exists():
-        return
-    payload = _read_json(path)
-    if payload.get("pending_plan_dir") != str(plan_dir):
-        return
-    payload["pending_plan_dir"] = None
-    _write_text_atomic(path, _json_dumps(payload))
-    write_latest_overview(status_dir)
+    with _status_lock(status_dir):
+        path = _status_path(status_dir, "plan")
+        if not path.exists():
+            return
+        payload = _read_json(path)
+        if payload.get("pending_plan_dir") != str(plan_dir):
+            return
+        payload["pending_plan_dir"] = None
+        _write_text_atomic(path, _json_dumps(payload))
+        write_latest_overview(status_dir)
 
 
 def run_plan_job(
