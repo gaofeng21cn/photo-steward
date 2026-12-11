@@ -24,23 +24,43 @@ def _resolve_photos_sqlite(library_or_db: Path) -> Path:
     raise FileNotFoundError(f"Photos.sqlite not found at {target}")
 
 
+COREDATA_EPOCH_OFFSET = 978307200.0
+
+
+def _coredata_ts_to_iso(value: float) -> str | None:
+    if value <= 0:
+        return None
+    try:
+        dt = datetime.fromtimestamp(value + COREDATA_EPOCH_OFFSET, tz=timezone.utc)
+        return dt.replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    except (OSError, OverflowError, ValueError):
+        return None
+
+
 def probe_photos_library_watermark(
     library_or_db: Path,
     *,
     state_file: Path | None = None,
     record: bool = False,
 ) -> dict[str, Any]:
-    """Read ZGENERICASSET change watermark read-only to avoid redundant full-library scans."""
+    """Read ZASSET / ZGENERICASSET change watermark read-only (including WAL) to skip unchanged full scans."""
     db_file = _resolve_photos_sqlite(library_or_db)
     uri = f"file:{db_file.as_posix()}?mode=ro"
     conn = sqlite3.connect(uri, uri=True, timeout=5.0)
     try:
-        cols = {
-            row[1]
-            for row in conn.execute("PRAGMA table_info(ZGENERICASSET)").fetchall()
-        }
-        if not cols:
-            raise ValueError(f"ZGENERICASSET table missing in {db_file}")
+        asset_table = ""
+        cols: set[str] = set()
+        for candidate_table in ("ZASSET", "ZGENERICASSET"):
+            candidate_cols = {
+                row[1]
+                for row in conn.execute(f"PRAGMA table_info({candidate_table})").fetchall()
+            }
+            if candidate_cols:
+                asset_table = candidate_table
+                cols = candidate_cols
+                break
+        if not asset_table:
+            raise ValueError(f"Neither ZASSET nor ZGENERICASSET table found in {db_file}")
 
         where_clause = "WHERE COALESCE(ZTRASHEDSTATE, 0) = 0" if "ZTRASHEDSTATE" in cols else ""
         mod_expr = "MAX(COALESCE(ZMODIFICATIONDATE, 0))" if "ZMODIFICATIONDATE" in cols else "0"
@@ -49,12 +69,24 @@ def probe_photos_library_watermark(
         trashed_count = 0
         if "ZTRASHEDSTATE" in cols:
             trashed_row = conn.execute(
-                "SELECT COUNT(*) FROM ZGENERICASSET WHERE COALESCE(ZTRASHEDSTATE, 0) != 0"
+                f"SELECT COUNT(*) FROM {asset_table} WHERE COALESCE(ZTRASHEDSTATE, 0) != 0"
             ).fetchone()
             trashed_count = int(trashed_row[0] or 0) if trashed_row else 0
 
+        hidden_count = 0
+        if "ZHIDDEN" in cols:
+            hidden_where = (
+                "WHERE COALESCE(ZTRASHEDSTATE, 0) = 0 AND COALESCE(ZHIDDEN, 0) != 0"
+                if "ZTRASHEDSTATE" in cols
+                else "WHERE COALESCE(ZHIDDEN, 0) != 0"
+            )
+            hidden_row = conn.execute(
+                f"SELECT COUNT(*) FROM {asset_table} {hidden_where}"
+            ).fetchone()
+            hidden_count = int(hidden_row[0] or 0) if hidden_row else 0
+
         row = conn.execute(
-            f"SELECT COUNT(*), {mod_expr}, {add_expr}, {opt_expr} FROM ZGENERICASSET {where_clause}"
+            f"SELECT COUNT(*), {mod_expr}, {add_expr}, {opt_expr} FROM {asset_table} {where_clause}"
         ).fetchone()
         active_count = int(row[0] or 0) if row else 0
         max_mod = float(row[1] or 0.0) if row else 0.0
@@ -67,6 +99,7 @@ def probe_photos_library_watermark(
         {
             "active_count": active_count,
             "trashed_count": trashed_count,
+            "hidden_count": hidden_count,
             "max_modification_date": round(max_mod, 6),
             "max_added_date": round(max_added, 6),
             "max_z_opt": max_opt,
@@ -87,11 +120,15 @@ def probe_photos_library_watermark(
     changed = previous_digest != watermark_digest
     payload: dict[str, Any] = {
         "db_path": str(db_file),
+        "asset_table": asset_table,
         "checked_at": _utc_now_iso(),
         "active_count": active_count,
         "trashed_count": trashed_count,
+        "hidden_count": hidden_count,
         "max_modification_date": round(max_mod, 6),
+        "max_modification_iso": _coredata_ts_to_iso(max_mod),
         "max_added_date": round(max_added, 6),
+        "max_added_iso": _coredata_ts_to_iso(max_added),
         "max_z_opt": max_opt,
         "watermark_sha256": watermark_digest,
         "previous_watermark_sha256": previous_digest,

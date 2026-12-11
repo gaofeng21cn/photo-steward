@@ -414,7 +414,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     watermark_parser = subparsers.add_parser(
         "watermark",
-        help="probe Photos.sqlite ZGENERICASSET change watermark read-only to skip unchanged full scans",
+        help="probe Photos.sqlite ZASSET/ZGENERICASSET change watermark read-only to skip unchanged full scans",
     )
     watermark_parser.add_argument("--library-path", type=Path)
     watermark_parser.add_argument("--db-path", type=Path)
