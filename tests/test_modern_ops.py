@@ -91,3 +91,41 @@ def test_immich_readonly_preset_enforces_ro_bind_mount(tmp_path: Path) -> None:
     assert preset["mount_mode"] == "ro"
     assert "read_only: true" in preset["compose_override_yaml"]
     assert "quarantine" in preset["immichignore"]
+
+
+def test_photos_watermark_supports_modern_macos_zasset_schema(tmp_path: Path) -> None:
+    lib_dir = tmp_path / "Modern.photoslibrary" / "database"
+    lib_dir.mkdir(parents=True)
+    db_file = lib_dir / "Photos.sqlite"
+    conn = sqlite3.connect(db_file)
+    conn.execute(
+        """
+        CREATE TABLE ZASSET (
+            Z_PK INTEGER PRIMARY KEY,
+            Z_OPT INTEGER,
+            ZTRASHEDSTATE INTEGER,
+            ZHIDDEN INTEGER,
+            ZADDEDDATE REAL,
+            ZMODIFICATIONDATE REAL
+        )
+        """
+    )
+    conn.execute(
+        "INSERT INTO ZASSET (Z_OPT, ZTRASHEDSTATE, ZHIDDEN, ZADDEDDATE, ZMODIFICATIONDATE) VALUES (7, 0, 0, 818726400.0, 818726400.0)"
+    )
+    conn.execute(
+        "INSERT INTO ZASSET (Z_OPT, ZTRASHEDSTATE, ZHIDDEN, ZADDEDDATE, ZMODIFICATIONDATE) VALUES (3, 0, 1, 818000000.0, 818000000.0)"
+    )
+    conn.execute(
+        "INSERT INTO ZASSET (Z_OPT, ZTRASHEDSTATE, ZHIDDEN, ZADDEDDATE, ZMODIFICATIONDATE) VALUES (2, 1, 0, 817000000.0, 817000000.0)"
+    )
+    conn.commit()
+    conn.close()
+
+    res = probe_photos_library_watermark(lib_dir.parent)
+    assert res["asset_table"] == "ZASSET"
+    assert res["active_count"] == 2
+    assert res["hidden_count"] == 1
+    assert res["trashed_count"] == 1
+    assert res["max_z_opt"] == 7
+    assert res["max_modification_iso"] == "2026-12-12T00:00:00Z"

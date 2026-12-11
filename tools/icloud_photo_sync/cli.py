@@ -478,11 +478,19 @@ def main(argv: list[str] | None = None) -> int:
         try:
             if args.command == "watermark":
                 target = args.db_path or args.library_path
-                if target is None:
-                    cfg = load_config(resolve_config_path(args.config))
-                    defs = cfg.cli_defaults()
-                    target = defs["db_path"] or defs["library_path"]
-                payload = probe_photos_library_watermark(target, state_file=args.state_file, record=args.record)
+                state_file = args.state_file
+                if target is None or state_file is None:
+                    try:
+                        cfg = load_config(resolve_config_path(args.config))
+                        defs = cfg.cli_defaults()
+                        if target is None:
+                            target = defs["db_path"] or defs["library_path"]
+                        if state_file is None and defs.get("status_dir"):
+                            state_file = Path(defs["status_dir"]) / "photos_watermark.json"
+                    except ConfigError:
+                        if target is None:
+                            raise
+                payload = probe_photos_library_watermark(target, state_file=state_file, record=args.record)
                 print(json.dumps(payload, ensure_ascii=False, indent=2))
                 return 0
             mirror = args.mirror_root
