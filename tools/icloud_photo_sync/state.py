@@ -1,7 +1,9 @@
 from __future__ import annotations
 
-import sqlite3
+import contextlib
 import json
+import sqlite3
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -20,12 +22,53 @@ class CachedMetadata:
 
 
 class StateStore:
-    def __init__(self, db_path: Path) -> None:
+    def __init__(self, db_path: Path, *, busy_timeout_ms: int = 5000) -> None:
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._conn = sqlite3.connect(self.db_path)
+        self._busy_timeout_ms = max(1000, int(busy_timeout_ms))
+        self._batch_depth = 0
+        self._conn = sqlite3.connect(
+            self.db_path,
+            timeout=self._busy_timeout_ms / 1000.0,
+        )
         self._conn.row_factory = sqlite3.Row
+        self._configure_connection()
         self._initialize()
+
+    def _configure_connection(self) -> None:
+        self._conn.execute(f"PRAGMA busy_timeout = {self._busy_timeout_ms};")
+        self._conn.execute("PRAGMA journal_mode = WAL;")
+        self._conn.execute("PRAGMA synchronous = NORMAL;")
+        self._conn.execute("PRAGMA foreign_keys = ON;")
+
+    def _commit_if_needed(self) -> None:
+        if self._batch_depth == 0:
+            self._conn.commit()
+
+    @contextlib.contextmanager
+    def batch(self) -> Iterator[StateStore]:
+        if self._batch_depth > 0:
+            self._batch_depth += 1
+            try:
+                yield self
+            finally:
+                self._batch_depth -= 1
+            return
+
+        if self._conn.in_transaction:
+            self._conn.commit()
+        self._conn.execute("BEGIN IMMEDIATE")
+        self._batch_depth = 1
+        try:
+            yield self
+        except BaseException:
+            self._batch_depth = 0
+            if self._conn.in_transaction:
+                self._conn.rollback()
+            raise
+        else:
+            self._batch_depth = 0
+            self._conn.commit()
 
     def _initialize(self) -> None:
         cursor = self._conn.cursor()
@@ -118,7 +161,7 @@ class StateStore:
             """,
             (source_kind, resource_key, state_token, sha256, bytes_count),
         )
-        self._conn.commit()
+        self._commit_if_needed()
 
     def get_binding(self, resource_key: str) -> str | None:
         row = self._conn.execute(
@@ -140,7 +183,7 @@ class StateStore:
             """,
             (resource_key, relative_path, plan_id),
         )
-        self._conn.commit()
+        self._commit_if_needed()
 
     def upsert_bindings(self, bindings: dict[str, str], plan_id: str) -> None:
         self._conn.executemany(
@@ -158,7 +201,7 @@ class StateStore:
                 for resource_key, relative_path in sorted(bindings.items())
             ],
         )
-        self._conn.commit()
+        self._commit_if_needed()
 
     def record_plan(self, plan_id: str, plan_dir: str, summary_json: str) -> None:
         self._conn.execute(
@@ -172,14 +215,14 @@ class StateStore:
             """,
             (plan_id, plan_dir, summary_json),
         )
-        self._conn.commit()
+        self._commit_if_needed()
 
     def mark_plan_applied(self, plan_id: str) -> None:
         self._conn.execute(
             "UPDATE plan_runs SET applied_at = CURRENT_TIMESTAMP WHERE plan_id = ?",
             (plan_id,),
         )
-        self._conn.commit()
+        self._commit_if_needed()
 
     def record_apply(self, plan_id: str, receipt_path: str, summary_json: str) -> None:
         self._conn.execute(
@@ -194,7 +237,7 @@ class StateStore:
             """,
             (plan_id, receipt_path, summary_json),
         )
-        self._conn.commit()
+        self._commit_if_needed()
 
     def plan_exists(self, plan_id: str) -> bool:
         row = self._conn.execute(
@@ -243,7 +286,7 @@ class StateStore:
             """,
             (cache_scope, resource_key, state_token, json.dumps(payload, ensure_ascii=False)),
         )
-        self._conn.commit()
+        self._commit_if_needed()
 
     def close(self) -> None:
         self._conn.close()

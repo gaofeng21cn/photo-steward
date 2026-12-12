@@ -57,5 +57,8 @@ grep -Fq 'nas mount unavailable' "$SOURCE_DIR/Services/PhotoCenterStore.swift"
 grep -Fq 'OPLAppUpdater' "$SOURCE_DIR/Services/AppUpdater.swift"
 grep -Fq 'OPLMenuBarFooter' "$SOURCE_DIR/Views/MenuBarPopover.swift"
 grep -Fq 'updater.checkForUpdates()' "$SOURCE_DIR/Views/ConfigurationView.swift"
+grep -Fq 'PhotoStewardProcessRunner' "$SOURCE_DIR/Services/PhotoStewardRuntime.swift"
+grep -Fq 'prepareOffMainActor' "$SOURCE_DIR/Services/PhotoStewardRuntime.swift"
+grep -Fq 'terminateWithEscalation' "$SOURCE_DIR/Services/PhotoCenterStore.swift"
 
 print "menu_bar_app: static console UX contract and plist valid"

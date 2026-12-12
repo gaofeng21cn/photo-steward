@@ -1,6 +1,64 @@
 from pathlib import Path
 
+import pytest
+
 from tools.icloud_photo_sync.state import StateStore
+
+
+def test_state_store_enables_wal_normal_sync_and_busy_timeout(tmp_path: Path) -> None:
+    db_path = tmp_path / "state.sqlite3"
+    store = StateStore(db_path, busy_timeout_ms=6500)
+    try:
+        journal_mode = store._conn.execute("PRAGMA journal_mode;").fetchone()[0]
+        synchronous = store._conn.execute("PRAGMA synchronous;").fetchone()[0]
+        busy_timeout = store._conn.execute("PRAGMA busy_timeout;").fetchone()[0]
+        assert str(journal_mode).lower() == "wal"
+        assert int(synchronous) == 1  # NORMAL
+        assert int(busy_timeout) == 6500
+    finally:
+        store.close()
+
+
+def test_state_store_batch_commits_atomically_and_rolls_back_on_error(tmp_path: Path) -> None:
+    db_path = tmp_path / "state.sqlite3"
+    store = StateStore(db_path)
+    reader = StateStore(db_path)
+    try:
+        with store.batch():
+            store.upsert_cached_fingerprint(
+                source_kind="nas",
+                resource_key="2026/12/IMG_0100.JPG",
+                state_token="tok-1",
+                sha256="sha-1",
+                bytes_count=1024,
+            )
+            store.upsert_cached_metadata(
+                cache_scope="exif",
+                resource_key="2026/12/IMG_0100.JPG",
+                state_token="tok-1",
+                payload={"camera": "iPhone"},
+            )
+            # Reader still functions concurrently under WAL before writer commits
+            assert reader.get_cached_fingerprint("nas", "2026/12/IMG_0100.JPG", "tok-1") is None
+
+        assert reader.get_cached_fingerprint("nas", "2026/12/IMG_0100.JPG", "tok-1") is not None
+
+        with pytest.raises(RuntimeError, match="abort batch"):
+            with store.batch():
+                store.upsert_cached_fingerprint(
+                    source_kind="nas",
+                    resource_key="2026/12/IMG_0101.JPG",
+                    state_token="tok-2",
+                    sha256="sha-2",
+                    bytes_count=2048,
+                )
+                raise RuntimeError("abort batch")
+
+        assert store.get_cached_fingerprint("nas", "2026/12/IMG_0101.JPG", "tok-2") is None
+        assert reader.get_cached_fingerprint("nas", "2026/12/IMG_0101.JPG", "tok-2") is None
+    finally:
+        reader.close()
+        store.close()
 
 
 def test_state_store_caches_fingerprints_and_bindings(tmp_path: Path) -> None:

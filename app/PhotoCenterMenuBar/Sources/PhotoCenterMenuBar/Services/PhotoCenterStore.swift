@@ -1,5 +1,6 @@
 import Combine
 import AppKit
+@preconcurrency import Dispatch
 import Foundation
 import SwiftUI
 
@@ -219,9 +220,18 @@ final class PhotoCenterStore: ObservableObject {
         }
     }
 
+    private static func jobTimeoutSeconds() -> TimeInterval {
+        if let raw = ProcessInfo.processInfo.environment["PHOTO_STEWARD_JOB_TIMEOUT_SECONDS"],
+           let parsed = TimeInterval(raw),
+           parsed > 0 {
+            return parsed
+        }
+        return 3600
+    }
+
     private func runPlanJob() {
         progressDetail = "正在准备同步计划"
-        guard run(["plan-job"], completion: { [weak self] output, exitCode in
+        guard run(["plan-job"], timeoutSeconds: Self.jobTimeoutSeconds(), completion: { [weak self] output, exitCode in
             guard let self else { return }
             guard exitCode == 0 else {
                 self.finish(self.failureMessage(output, operation: "生成计划"))
@@ -237,7 +247,7 @@ final class PhotoCenterStore: ObservableObject {
 
     private func runApplyJob(planDir: String) {
         progressDetail = "正在执行已批准计划"
-        guard run(["apply-job", "--plan-dir", planDir], completion: { [weak self] output, exitCode in
+        guard run(["apply-job", "--plan-dir", planDir], timeoutSeconds: Self.jobTimeoutSeconds(), completion: { [weak self] output, exitCode in
             guard let self else { return }
             guard exitCode == 0 else {
                 self.finish(self.failureMessage(output, operation: "Apply"))
@@ -253,7 +263,7 @@ final class PhotoCenterStore: ObservableObject {
 
     private func loadStatus() {
         progressDetail = "正在读取最新状态"
-        guard run(["status", "--scope", "photo", "--format", "json"], completion: { [weak self] output, exitCode in
+        guard run(["status", "--scope", "photo", "--format", "json"], timeoutSeconds: 30, completion: { [weak self] output, exitCode in
             guard let self else { return }
             guard exitCode == 0 else {
                 self.finish("状态读取失败：\(Self.outputMessage(output))。请检查同步 CLI。")
@@ -294,7 +304,7 @@ final class PhotoCenterStore: ObservableObject {
         }
 
         progressDetail = "正在读取待审计划"
-        guard run(["plan-details", "--plan-dir", pendingPlan], completion: { [weak self] output, exitCode in
+        guard run(["plan-details", "--plan-dir", pendingPlan], timeoutSeconds: 30, completion: { [weak self] output, exitCode in
             guard let self else { return }
             guard exitCode == 0 else {
                 self.planDetails = nil
@@ -358,12 +368,15 @@ final class PhotoCenterStore: ObservableObject {
         stdoutPipe.fileHandleForWriting.closeFile()
         stderrPipe.fileHandleForWriting.closeFile()
 
+        var watchdog: DispatchWorkItem?
         if let timeoutSeconds {
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeoutSeconds) {
+            let item = DispatchWorkItem {
                 if task.isRunning {
-                    task.terminate()
+                    PhotoStewardProcessRunner.terminateWithEscalation(task, graceSeconds: 2.0)
                 }
             }
+            watchdog = item
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeoutSeconds, execute: item)
         }
 
         let streamReaders = DispatchGroup()
@@ -392,8 +405,9 @@ final class PhotoCenterStore: ObservableObject {
         }
 
         DispatchQueue.global(qos: .utility).async {
-            task.waitUntilExit()
             streamReaders.wait()
+            task.waitUntilExit()
+            watchdog?.cancel()
 
             let exitCode: Int32 = task.terminationReason == .exit ? task.terminationStatus : -1
             let output = outputCollector.combinedOutput()

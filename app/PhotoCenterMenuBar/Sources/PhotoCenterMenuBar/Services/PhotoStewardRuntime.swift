@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import Foundation
 import OPLMacMenuBarKit
 import Photos
@@ -12,37 +13,150 @@ enum PhotoStewardSetupState: Equatable {
     case failed(String)
 }
 
-struct PhotoStewardRuntimeInstaller {
-    private let fileManager = FileManager.default
+enum PhotoStewardProcessRunner {
+    private final class DataBox: @unchecked Sendable {
+        var data = Data()
+    }
 
+    static func terminateWithEscalation(_ process: Process, graceSeconds: TimeInterval = 1.5) {
+        let pid = process.processIdentifier
+        guard pid > 0 else { return }
+        if process.isRunning {
+            process.terminate()
+        }
+        let deadline = Date().addingTimeInterval(max(0.1, graceSeconds))
+        while process.isRunning && Date() < deadline {
+            usleep(25_000)
+        }
+        if process.isRunning {
+            _ = kill(pid, SIGKILL)
+        }
+    }
+
+    static func runSync(
+        executable: URL,
+        arguments: [String],
+        currentDirectoryURL: URL? = nil,
+        environment: [String: String]? = nil,
+        timeoutSeconds: TimeInterval = 30.0
+    ) throws -> (exitCode: Int32, stdout: Data, stderr: Data, timedOut: Bool) {
+        let process = Process()
+        process.executableURL = executable
+        process.arguments = arguments
+        if let currentDirectoryURL {
+            process.currentDirectoryURL = currentDirectoryURL
+        }
+        if let environment {
+            process.environment = environment
+        }
+
+        let stdoutPipe = Pipe()
+        let stderrPipe = Pipe()
+        process.standardOutput = stdoutPipe
+        process.standardError = stderrPipe
+
+        let stdoutBox = DataBox()
+        let stderrBox = DataBox()
+        let readers = DispatchGroup()
+
+        readers.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            stdoutBox.data = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
+            readers.leave()
+        }
+
+        readers.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            stderrBox.data = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+            readers.leave()
+        }
+
+        do {
+            try process.run()
+        } catch {
+            try? stdoutPipe.fileHandleForWriting.close()
+            try? stderrPipe.fileHandleForWriting.close()
+            readers.wait()
+            throw error
+        }
+
+        try? stdoutPipe.fileHandleForWriting.close()
+        try? stderrPipe.fileHandleForWriting.close()
+
+        let timeoutBox = TimedOutFlag()
+        let watchdog = DispatchWorkItem {
+            guard process.isRunning else { return }
+            timeoutBox.markTimedOut()
+            terminateWithEscalation(process, graceSeconds: 1.5)
+        }
+        if timeoutSeconds > 0 {
+            DispatchQueue.global(qos: .utility).asyncAfter(
+                deadline: .now() + timeoutSeconds,
+                execute: watchdog
+            )
+        }
+
+        readers.wait()
+        process.waitUntilExit()
+        watchdog.cancel()
+
+        let timedOut = timeoutBox.isTimedOut
+        let exitCode: Int32
+        if timedOut {
+            exitCode = 124
+        } else {
+            exitCode = process.terminationReason == .exit ? process.terminationStatus : -1
+        }
+        return (exitCode, stdoutBox.data, stderrBox.data, timedOut)
+    }
+
+    private final class TimedOutFlag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = false
+
+        func markTimedOut() {
+            lock.lock()
+            value = true
+            lock.unlock()
+        }
+
+        var isTimedOut: Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return value
+        }
+    }
+}
+
+struct PhotoStewardRuntimeInstaller: Sendable {
     func install() throws -> URL {
         guard let bundledRuntime = Bundle.main.url(forResource: "PhotoStewardRuntime", withExtension: nil) else {
             throw RuntimeInstallerError.missingBundleRuntime
         }
 
-        let process = Process()
-        process.executableURL = bundledRuntime.appendingPathComponent("bin/python3")
-        process.arguments = [
-            bundledRuntime.appendingPathComponent("scripts/manage_installation.py").path,
-            "prepare", "--app-path", Bundle.main.bundleURL.path, "--json",
-        ]
-        process.currentDirectoryURL = bundledRuntime
-        let output = Pipe()
-        let errorOutput = Pipe()
-        process.standardOutput = output
-        process.standardError = errorOutput
-        try process.run()
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else {
-            let detail = String(data: data, encoding: .utf8) ?? "无法选择 Photo Steward 运行环境"
+        let outcome = try PhotoStewardProcessRunner.runSync(
+            executable: bundledRuntime.appendingPathComponent("bin/python3"),
+            arguments: [
+                bundledRuntime.appendingPathComponent("scripts/manage_installation.py").path,
+                "prepare", "--app-path", Bundle.main.bundleURL.path, "--json",
+            ],
+            currentDirectoryURL: bundledRuntime,
+            timeoutSeconds: 60.0
+        )
+        if outcome.timedOut {
+            throw RuntimeInstallerError.commandFailed("准备 Photo Steward 运行环境超时，请重试。")
+        }
+        guard outcome.exitCode == 0 else {
+            let combined = String(data: outcome.stdout + outcome.stderr, encoding: .utf8)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let detail = (combined?.isEmpty == false ? combined : nil) ?? "无法选择 Photo Steward 运行环境"
             throw RuntimeInstallerError.commandFailed(detail)
         }
-        let result = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let result = try JSONSerialization.jsonObject(with: outcome.stdout) as? [String: Any]
         guard result?["active_installation_status"] as? String == "active" else {
             throw RuntimeInstallerError.commandFailed("请在 OPL 软件中心选择一个激活的 Photo Steward 安装。")
         }
-        return fileManager.homeDirectoryForCurrentUser
+        return FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/Photo Steward/runtime/current", isDirectory: true)
     }
 }
@@ -68,6 +182,7 @@ final class PhotoStewardRuntimeController: ObservableObject {
     @Published private(set) var configSummary: RuntimeConfigSummary?
 
     private let installer = PhotoStewardRuntimeInstaller()
+    private var prepareGeneration: UInt64 = 0
 
     var isReady: Bool {
         state == .ready
@@ -85,32 +200,56 @@ final class PhotoStewardRuntimeController: ObservableObject {
     }
 
     init() {
-        if Bundle.main.bundleURL.pathExtension == "app" {
-            _ = OPLPaths.pruneLogs(slug: "photo-steward")
-            _ = OPLLegacyHygiene.sweepStaleApplicationStaging()
-        }
-        prepare()
+        let isAppBundle = Bundle.main.bundleURL.pathExtension == "app"
+        prepare(runBundleHygiene: isAppBundle)
     }
 
-    func prepare() {
+    func prepare(runBundleHygiene: Bool = false) {
         state = .preparing
+        prepareGeneration &+= 1
+        let generation = prepareGeneration
+        let installer = self.installer
+
+        Task { @MainActor [weak self] in
+            let outcome = await Task.detached(priority: .userInitiated) {
+                if runBundleHygiene {
+                    _ = OPLPaths.pruneLogs(slug: "photo-steward")
+                    _ = OPLLegacyHygiene.sweepStaleApplicationStaging()
+                }
+                return Self.prepareOffMainActor(installer: installer)
+            }.value
+            guard let self, self.prepareGeneration == generation else { return }
+            if let root = outcome.runtimeRoot {
+                self.runtimeRoot = root
+            }
+            if let summary = outcome.configSummary {
+                self.configSummary = summary
+            }
+            self.state = outcome.state
+        }
+    }
+
+    nonisolated private static func prepareOffMainActor(
+        installer: PhotoStewardRuntimeInstaller
+    ) -> (runtimeRoot: URL?, configSummary: RuntimeConfigSummary?, state: PhotoStewardSetupState) {
         do {
             let root = try installer.install()
-            runtimeRoot = root
-            try Self.requireSuccess(
-                try Self.runProcess(
+            try requireSuccess(
+                try runProcess(
                     executable: root.appendingPathComponent("scripts/retire_launchd_agents.sh"),
                     arguments: []
                 ),
                 action: "停用旧后台计划任务"
             )
-            let configPathResult = try run(
+            let configPathResult = try runProcess(
                 executable: root.appendingPathComponent("scripts/icloud-photo-sync"),
                 arguments: ["config", "path"]
             )
-            let configPath = URL(fileURLWithPath: configPathResult.output.trimmingCharacters(in: .whitespacesAndNewlines))
+            let configPath = URL(
+                fileURLWithPath: configPathResult.output.trimmingCharacters(in: .whitespacesAndNewlines)
+            )
             if configPathResult.exitCode == 0, FileManager.default.fileExists(atPath: configPath.path) {
-                let result = try run(
+                let result = try runProcess(
                     executable: root.appendingPathComponent("scripts/icloud-photo-sync"),
                     arguments: ["config", "validate"]
                 )
@@ -119,16 +258,13 @@ final class PhotoStewardRuntimeController: ObservableObject {
                         RuntimeConfigSummary.self,
                         from: Data(result.output.utf8)
                     )
-                    self.configSummary = configSummary
-                    state = .ready
-                } else {
-                    state = .needsSetup("已有配置，但校验未通过。请重新选择照片图库和 NAS 照片目录。")
+                    return (root, configSummary, .ready)
                 }
-            } else {
-                state = .needsSetup("首次使用需要选择本机 Photos 图库和 NAS 照片目录。")
+                return (root, nil, .needsSetup("已有配置，但校验未通过。请重新选择照片图库和 NAS 照片目录。"))
             }
+            return (root, nil, .needsSetup("首次使用需要选择本机 Photos 图库和 NAS 照片目录。"))
         } catch {
-            state = .failed(error.localizedDescription)
+            return (nil, nil, .failed(error.localizedDescription))
         }
     }
 
@@ -211,39 +347,39 @@ final class PhotoStewardRuntimeController: ObservableObject {
         }
     }
 
-    private func run(executable: URL, arguments: [String]) throws -> ProcessResult {
-        try Self.runProcess(executable: executable, arguments: arguments)
-    }
-
     nonisolated private static func requireSuccess(_ result: ProcessResult, action: String) throws {
+        if result.timedOut {
+            throw RuntimeInstallerError.commandFailed("\(action)超时，请检查本机与 NAS 连接后重试。")
+        }
         guard result.exitCode == 0 else {
             let detail = result.output.split(separator: "\n").last.map(String.init) ?? "未知错误"
             throw RuntimeInstallerError.commandFailed("\(action)失败：\(detail)")
         }
     }
 
-    nonisolated private static func runProcess(executable: URL, arguments: [String]) throws -> ProcessResult {
-        let task = Process()
-        task.executableURL = executable
-        task.arguments = arguments
-        let pipe = Pipe()
-        task.standardOutput = pipe
-        task.standardError = pipe
+    nonisolated private static func runProcess(
+        executable: URL,
+        arguments: [String],
+        timeoutSeconds: TimeInterval = 30.0
+    ) throws -> ProcessResult {
         var environment = ProcessInfo.processInfo.environment
         let runtimeRoot = executable.deletingLastPathComponent().deletingLastPathComponent()
         environment["PHOTO_STEWARD_RUNTIME_ROOT"] = runtimeRoot.path
-        task.environment = environment
-        try task.run()
-        task.waitUntilExit()
-        let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        let exitCode = task.terminationReason == .exit ? task.terminationStatus : -1
-        return ProcessResult(exitCode: exitCode, output: output)
+        let outcome = try PhotoStewardProcessRunner.runSync(
+            executable: executable,
+            arguments: arguments,
+            environment: environment,
+            timeoutSeconds: timeoutSeconds
+        )
+        let combined = String(decoding: outcome.stdout + outcome.stderr, as: UTF8.self)
+        return ProcessResult(exitCode: outcome.exitCode, output: combined, timedOut: outcome.timedOut)
     }
 }
 
 private struct ProcessResult: Sendable {
     let exitCode: Int32
     let output: String
+    let timedOut: Bool
 }
 
 struct RuntimeConfigSummary: Decodable, Equatable {
