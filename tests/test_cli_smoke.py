@@ -269,6 +269,34 @@ def test_pending_plan_reports_uninitialized_status_as_empty(tmp_path, capsys) ->
     }
 
 
+def test_pending_plan_view_degrades_gracefully_when_nas_mount_offline(tmp_path, capsys) -> None:
+    config_path = tmp_path / "config.toml"
+    _write_config(config_path, tmp_path)
+    status_dir = tmp_path / "state" / "status"
+    status_dir.mkdir(parents=True)
+    offline_plan_dir = tmp_path / "unmounted-nas" / "Receipts" / "plan-offline"
+    (status_dir / "latest_plan.json").write_text(
+        json.dumps({
+            "status": "success",
+            "pending_plan_dir": str(offline_plan_dir),
+            "summary": {"plan_id": "plan-offline", "mirror_count": 5, "delete_count": 1, "unresolved_count": 0},
+            "mount": {"mount_point": "/Volumes/home"},
+        }),
+        encoding="utf-8",
+    )
+
+    assert cli.main(["--config", str(config_path), "pending-plan", "--view"]) == 0
+    view = json.loads(capsys.readouterr().out)
+    assert view["state"] == "ready"
+    assert view["data"]["items"][0]["status"] == "mount_unavailable"
+    assert view["data"]["items"][0]["actions"] == []
+
+    assert cli.main(["--config", str(config_path), "pending-plan"]) == 0
+    raw = json.loads(capsys.readouterr().out)
+    assert raw["state"] == "unavailable"
+    assert raw["reason"] == "pending_plan_mount_unavailable"
+
+
 def test_receipt_result_returns_nonzero_for_partial(tmp_path, capsys) -> None:
     receipt_path = tmp_path / "receipt.json"
     receipt_path.write_text(json.dumps({"status": "partial"}), encoding="utf-8")
