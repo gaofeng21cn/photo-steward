@@ -551,33 +551,74 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "pending-plan":
-        try:
-            if args.plan_dir:
-                pending = args.plan_dir
-            else:
+        plan_status: dict = {}
+        if args.plan_dir:
+            pending = args.plan_dir
+        else:
+            try:
                 plan_status = json.loads(
                     (args.status_dir / "latest_plan.json").read_text(encoding="utf-8")
                 )
-                pending = plan_status.get("pending_plan_dir")
-            if not isinstance(pending, str) or not pending:
+            except FileNotFoundError:
                 print(json.dumps({
                     "state": "empty",
-                    "reason": "no_plan_awaiting_review",
+                    "reason": "status_owner_not_initialized",
                     "source_ref": str(args.status_dir),
                 }, ensure_ascii=False, indent=2))
                 return 0
-            payload = build_plan_details(Path(pending), nas_root=args.nas_root, deleted_root=args.deleted_root)
-        except FileNotFoundError:
+            except (OSError, json.JSONDecodeError) as exc:
+                print(f"cannot read pending plan: {exc}", file=sys.stderr)
+                return 1
+            pending = plan_status.get("pending_plan_dir")
+        if not isinstance(pending, str) or not pending:
             print(json.dumps({
                 "state": "empty",
-                "reason": "status_owner_not_initialized",
+                "reason": "no_plan_awaiting_review",
                 "source_ref": str(args.status_dir),
             }, ensure_ascii=False, indent=2))
             return 0
-        except (OSError, KeyError, json.JSONDecodeError) as exc:
+        pending_path = Path(pending)
+        if not args.plan_dir and not (pending_path / "plan_summary.json").is_file():
+            summary = plan_status.get("summary") if isinstance(plan_status.get("summary"), dict) else {}
+            plan_id = str(summary.get("plan_id") or pending_path.name)
+            mount_info = plan_status.get("mount") if isinstance(plan_status.get("mount"), dict) else {}
+            mount_point = str(mount_info.get("mount_point") or pending_path.parent)
+            if args.view:
+                output = {
+                    "state": "ready",
+                    "data": {
+                        "items": [{
+                            "id": plan_id,
+                            "title": "照片镜像计划（存储卷离线）",
+                            "summary": (
+                                f"待审计划 {plan_id}（镜像 {summary.get('mirror_count', 0)}，"
+                                f"隔离 {summary.get('delete_count', 0)}，未解决 {summary.get('unresolved_count', 0)}）"
+                                f"位于 {pending}，当前存储卷 {mount_point} 未挂载或不可读，挂载后即可审阅并执行。"
+                            ),
+                            "status": "mount_unavailable",
+                            "plan_dir": pending,
+                            "evidence_refs": [str(args.status_dir / "latest_plan.json"), pending],
+                            "actions": [],
+                            "readback": {"ref": "photo.steward.v1#plan", "input": {}},
+                        }]
+                    },
+                }
+            else:
+                output = {
+                    "state": "unavailable",
+                    "reason": "pending_plan_mount_unavailable",
+                    "plan_dir": pending,
+                    "source_ref": str(args.status_dir / "latest_plan.json"),
+                    "summary": summary,
+                }
+            print(json.dumps(output, ensure_ascii=False, indent=2))
+            return 0
+        try:
+            payload = build_plan_details(pending_path, nas_root=args.nas_root, deleted_root=args.deleted_root)
+        except (OSError, KeyError, ValueError, json.JSONDecodeError) as exc:
             print(f"cannot read pending plan: {exc}", file=sys.stderr)
             return 1
-        output = plan_view(Path(pending), payload) if args.view else {
+        output = plan_view(pending_path, payload) if args.view else {
             "state": "ready", "plan_dir": pending, "plan": payload,
         }
         print(json.dumps(output, ensure_ascii=False, indent=2))
@@ -586,7 +627,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "plan-details":
         try:
             payload = build_plan_details(args.plan_dir, nas_root=args.nas_root, deleted_root=args.deleted_root)
-        except (OSError, KeyError, json.JSONDecodeError) as exc:
+        except (OSError, KeyError, ValueError, json.JSONDecodeError) as exc:
             print(f"cannot read plan details: {exc}", file=sys.stderr)
             return 1
         print(json.dumps(payload, ensure_ascii=False, indent=2))
@@ -596,7 +637,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             details = build_plan_details(args.plan_dir, nas_root=args.nas_root, deleted_root=args.deleted_root)
             print(json.dumps(plan_view(args.plan_dir, details), ensure_ascii=False, indent=2))
-        except (OSError, KeyError, json.JSONDecodeError) as exc:
+        except (OSError, KeyError, ValueError, json.JSONDecodeError) as exc:
             print(f"cannot read review view: {exc}", file=sys.stderr)
             return 1
         return 0

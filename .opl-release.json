@@ -9,6 +9,7 @@
   "delivery_paths": [
     "app",
     "photo_steward",
+    "tools",
     "scripts",
     "pyproject.toml",
     "opl-package.json",

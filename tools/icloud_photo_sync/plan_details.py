@@ -10,6 +10,11 @@ def build_plan_details(plan_dir: Path, *, nas_root: Path | None = None, deleted_
     """Return the review-safe, user-facing projection of one exact plan."""
     plan_dir = Path(plan_dir)
     snapshot = read_plan_snapshot(plan_dir)
+    for required_name in ("plan_summary.json", "mirror_to_nas.json", "move_to_nas_deleted_pool.json"):
+        if not (plan_dir / required_name).is_file():
+            raise FileNotFoundError(f"missing {required_name} in {plan_dir}")
+        if not snapshot[required_name].strip():
+            raise ValueError(f"empty {required_name} in {plan_dir}")
     summary = json.loads(snapshot["plan_summary.json"])
     mirror_payload = json.loads(snapshot["mirror_to_nas.json"])
     delete_payload = json.loads(snapshot["move_to_nas_deleted_pool.json"])
