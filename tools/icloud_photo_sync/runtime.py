@@ -90,7 +90,9 @@ def select_primary_media_resources(descriptors: list[PhotosResourceDescriptor]) 
 
 def _iter_nas_files(nas_root: Path, fingerprinter: FingerprintService) -> list[NasFile]:
     files: list[NasFile] = []
+    candidates: list[tuple[str, Path]] = []
     scanned = 0
+
     def raise_walk_error(error: OSError) -> None:
         raise RuntimeError(f"NAS scan failed at {error.filename or nas_root}: {error}") from error
 
@@ -104,32 +106,36 @@ def _iter_nas_files(nas_root: Path, fingerprinter: FingerprintService) -> list[N
                 raise RuntimeError(f"NAS scan failed at {path}: {exc}") from exc
             if not is_file:
                 continue
-            relative_path = str(path.relative_to(nas_root))
-            try:
-                fingerprint = fingerprinter.fingerprint_path("nas", relative_path, path)
-            except OSError as exc:
-                raise RuntimeError(f"NAS fingerprint failed at {path}: {exc}") from exc
-            files.append(
-                NasFile(
-                    relative_path=relative_path,
-                    absolute_path=str(path),
-                    sha256=fingerprint.sha256,
-                    bytes_count=fingerprint.bytes_count,
-                    state_token=fingerprint.state_token,
-                )
+            candidates.append((str(path.relative_to(nas_root)), path))
+
+    fingerprinter.prewarm_batch("nas", candidates)
+
+    for relative_path, path in candidates:
+        try:
+            fingerprint = fingerprinter.fingerprint_path("nas", relative_path, path)
+        except OSError as exc:
+            raise RuntimeError(f"NAS fingerprint failed at {path}: {exc}") from exc
+        files.append(
+            NasFile(
+                relative_path=relative_path,
+                absolute_path=str(path),
+                sha256=fingerprint.sha256,
+                bytes_count=fingerprint.bytes_count,
+                state_token=fingerprint.state_token,
             )
-            scanned += 1
-            if scanned % 2000 == 0:
-                print(
-                    json.dumps(
-                        {
-                            "stage": "scan_nas_progress",
-                            "scanned": scanned,
-                        },
-                        ensure_ascii=False,
-                    ),
-                    flush=True,
-                )
+        )
+        scanned += 1
+        if scanned % 2000 == 0:
+            print(
+                json.dumps(
+                    {
+                        "stage": "scan_nas_progress",
+                        "scanned": scanned,
+                    },
+                    ensure_ascii=False,
+                ),
+                flush=True,
+            )
     return files
 
 

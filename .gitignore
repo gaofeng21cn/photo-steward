@@ -2,6 +2,7 @@ __pycache__/
 .pytest_cache/
 .DS_Store
 .build/
+/native/*/target/
 state/
 tmp/
 build/

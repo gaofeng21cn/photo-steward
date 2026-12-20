@@ -10,6 +10,8 @@ from datetime import datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from .native_scan import native_collect_tree
+
 
 IGNORED_NAMES = {".DS_Store"}
 
@@ -66,7 +68,24 @@ def _ancestors(normalized_relative_path: str) -> list[str]:
     return ["/".join(parts[:index]) for index in range(1, len(parts))]
 
 
+_DEFAULT_SHA256 = _sha256
+_DEFAULT_SCANDIR = os.scandir
+_DEFAULT_READLINK = os.readlink
+
+
 def _collect_tree(root: Path) -> tuple[dict[str, dict], set[str], list[dict]]:
+    if (
+        _sha256 is _DEFAULT_SHA256
+        and os.scandir is _DEFAULT_SCANDIR
+        and os.readlink is _DEFAULT_READLINK
+    ):
+        native_result = native_collect_tree(root)
+        if native_result is not None:
+            return native_result
+    return _python_collect_tree(root)
+
+
+def _python_collect_tree(root: Path) -> tuple[dict[str, dict], set[str], list[dict]]:
     files: dict[str, dict] = {}
     directories: set[str] = set()
     unresolved: list[dict] = []

@@ -12,10 +12,14 @@ concurrency:
 
 jobs:
   preflight:
-    name: Version, TCC & Package Gate
+    name: Version, TCC, Rust Kernel & Package Gate
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Build and test native Rust scanner (opl-fs-scan)
+        run: |
+          cargo test --manifest-path native/opl-fs-scan/Cargo.toml
+          cargo build --release --manifest-path native/opl-fs-scan/Cargo.toml
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -30,12 +34,17 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
-      - name: Run Python test suite in macOS virtualenv
+      - name: Build and test native Rust scanner (opl-fs-scan)
+        run: |
+          cargo test --manifest-path native/opl-fs-scan/Cargo.toml
+          cargo build --release --manifest-path native/opl-fs-scan/Cargo.toml
+      - name: Run Python test suite in macOS virtualenv (native + fallback)
         run: |
           python3 -m venv "$RUNNER_TEMP/pytest-venv"
           "$RUNNER_TEMP/pytest-venv/bin/python" -m pip install --quiet --upgrade pip
           "$RUNNER_TEMP/pytest-venv/bin/python" -m pip install --quiet pytest PyYAML .
           PYTHONPATH=.:tests "$RUNNER_TEMP/pytest-venv/bin/python" -m pytest tests -q
+          OPL_FS_SCAN_DISABLE=1 PYTHONPATH=.:tests "$RUNNER_TEMP/pytest-venv/bin/python" -m pytest tests -q
       - name: Build PhotoCenterMenuBar Swift target
         run: swift build --package-path app/PhotoCenterMenuBar
       - name: Run Sparkle, installation, and menu bar contract checks
