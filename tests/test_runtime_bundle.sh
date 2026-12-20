@@ -27,7 +27,7 @@ for universal_bin in \
   "$RUNTIME_DIR/bin/python3" \
   "$RUNTIME_DIR/bin/opl-fs-scan" \
   "$RUNTIME_DIR/bin/photo-steward-photokit"; do
-  file "$universal_bin" | rg -Fq 'universal binary'
+  file "$universal_bin" | grep -Fq 'universal binary'
   /usr/bin/lipo "$universal_bin" -verify_arch arm64
   /usr/bin/lipo "$universal_bin" -verify_arch x86_64
 done
