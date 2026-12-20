@@ -15,7 +15,7 @@ FRESH_CLONE_SCRIPT="$ROOT_DIR/scripts/verify_fresh_clone.sh"
 [[ -f "$ROOT_DIR/app/PhotoCenterMenuBar/PhotoSteward.entitlements" ]]
 [[ -f "$ROOT_DIR/app/PhotoCenterMenuBar/Resources/PhotoSteward.png" ]]
 [[ -f "$ROOT_DIR/app/PhotoCenterMenuBar/Resources/PhotoSteward.icns" ]]
-zsh -n "$PACKAGE_SCRIPT" "$FRESH_CLONE_SCRIPT" "$ROOT_DIR/scripts/embed_sparkle.sh" "$ROOT_DIR/scripts/generate_appcast.sh"
+zsh -n "$PACKAGE_SCRIPT" "$FRESH_CLONE_SCRIPT" "$ROOT_DIR/scripts/embed_sparkle.sh" "$ROOT_DIR/scripts/generate_appcast.sh" "$ROOT_DIR/scripts/stage_runtime.sh" "$ROOT_DIR/scripts/sign_runtime.sh"
 plutil -extract CFBundleIconFile raw -o - \
   "$ROOT_DIR/app/PhotoCenterMenuBar/Info.plist" | grep -Fxq 'PhotoSteward.icns'
 grep -Fq -- '--notarize' "$PACKAGE_SCRIPT"
@@ -26,7 +26,10 @@ grep -Fq -- '/usr/bin/strip -S "$APP_DIR/Contents/MacOS/PhotoCenterMenuBar"' "$P
 grep -Fq -- 'xcrun notarytool submit' "$PACKAGE_SCRIPT"
 grep -Fq -- 'PhotoStewardRuntime' "$PACKAGE_SCRIPT"
 grep -Fq -- 'embed_sparkle.sh' "$PACKAGE_SCRIPT"
-grep -Fq -- 'prepare_python_runtime.py' "$ROOT_DIR/scripts/stage_runtime.sh"
+grep -Fq -- 'photo-steward-python' "$ROOT_DIR/scripts/stage_runtime.sh"
+grep -Fq -- 'photo-steward-photokit' "$ROOT_DIR/scripts/stage_runtime.sh"
+grep -Fq -- 'opl-fs-scan' "$ROOT_DIR/scripts/stage_runtime.sh"
+! grep -Fq -- 'prepare_python_runtime.py' "$ROOT_DIR/scripts/stage_runtime.sh"
 grep -Fq -- 'stage_runtime.sh' "$PACKAGE_SCRIPT"
 grep -Fq -- 'sign_runtime.sh' "$PACKAGE_SCRIPT"
 grep -Fq -- 'PhotoSteward.entitlements' "$PACKAGE_SCRIPT"
@@ -39,6 +42,7 @@ grep -Fq -- '"$SIGNING_IDENTITY" != "-"' "$ROOT_DIR/scripts/sign_runtime.sh"
 grep -Fq -- 'fresh clone validation passed' "$FRESH_CLONE_SCRIPT"
 grep -Fq -- 'CFBundleShortVersionString' "$ROOT_DIR/.github/workflows/release.yml"
 grep -Fq -- 'reusable-macos-sparkle-release.yml' "$ROOT_DIR/.github/workflows/release.yml"
+grep -Fq -- 'PhotoStewardRuntime/bin/photo-steward-photokit' "$ROOT_DIR/.github/workflows/release.yml"
 grep -Fq -- 'appcast.xml' "$ROOT_DIR/.github/workflows/release.yml"
 grep -Fq -- 'gh release create "$GITHUB_REF_NAME" --verify-tag' "$ROOT_DIR/.github/workflows/release.yml"
 grep -Fq -- 'github.token' "$ROOT_DIR/.github/workflows/release.yml"
@@ -48,4 +52,4 @@ strip_line="$(grep -n -F '/usr/bin/strip -S "$APP_DIR/Contents/MacOS/PhotoCenter
 codesign_line="$(grep -n -F '/usr/bin/codesign \' "$PACKAGE_SCRIPT" | cut -d: -f1)"
 (( lipo_line < strip_line && strip_line < codesign_line ))
 
-print "release_packaging: icon and distribution gates present"
+print "release_packaging: zero-Python.framework native bundle and distribution gates present"

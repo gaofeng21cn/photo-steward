@@ -5,7 +5,8 @@ let package = Package(
     name: "PhotoCenterMenuBar",
     platforms: [.macOS(.v13)],
     products: [
-        .executable(name: "PhotoCenterMenuBar", targets: ["PhotoCenterMenuBar"])
+        .executable(name: "PhotoCenterMenuBar", targets: ["PhotoCenterMenuBar"]),
+        .executable(name: "photo-steward-photokit", targets: ["PhotoStewardPhotoKit"])
     ],
     dependencies: [
         .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.10.1"),
@@ -23,6 +24,10 @@ let package = Package(
                     "-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks",
                 ])
             ]
+        ),
+        .executableTarget(
+            name: "PhotoStewardPhotoKit",
+            dependencies: []
         )
     ]
 )

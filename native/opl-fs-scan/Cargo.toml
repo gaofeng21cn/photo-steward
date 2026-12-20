@@ -1,9 +1,17 @@
 [package]
 name = "opl-fs-scan"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "Apache-2.0"
-description = "Parallel NFC/symlink-safe filesystem SHA-256 scanner and Markdown/Obsidian structure digest engine"
+description = "Parallel NFC/symlink-safe filesystem SHA-256 scanner, Markdown/Obsidian structure digest engine, and zero-bloat Photo Steward runtime bootstrapper"
+
+[[bin]]
+name = "opl-fs-scan"
+path = "src/main.rs"
+
+[[bin]]
+name = "photo-steward-python"
+path = "src/bin/photo_steward_python.rs"
 
 [dependencies]
 libc = "0.2"

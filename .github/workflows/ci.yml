@@ -47,11 +47,14 @@ jobs:
           OPL_FS_SCAN_DISABLE=1 PYTHONPATH=.:tests "$RUNNER_TEMP/pytest-venv/bin/python" -m pytest tests -q
       - name: Build PhotoCenterMenuBar Swift target
         run: swift build --package-path app/PhotoCenterMenuBar
-      - name: Run Sparkle, installation, and menu bar contract checks
+      - name: Run Sparkle, installation, runtime bundle, and menu bar contract checks
         run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
           export PATH="$RUNNER_TEMP/pytest-venv/bin:$PATH"
           python3 scripts/sync_version.py --check
           python3 scripts/materialize_package.py --check
           zsh tests/test_menu_bar_app.sh
+          zsh tests/test_release_packaging.sh
+          zsh tests/test_runtime_bundle.sh
           zsh tests/test_install_local.sh
           zsh tests/test_sparkle_updater_contract.sh

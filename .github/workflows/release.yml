@@ -52,13 +52,16 @@ jobs:
       expected_team_id: SVVC4TA784
       signing_identity: "Developer ID Application: FENG GAO (SVVC4TA784)"
       expected_feed_url: "https://github.com/gaofeng21cn/photo-steward/releases/latest/download/appcast.xml"
-      verify_binaries: "Contents/MacOS/PhotoCenterMenuBar,Contents/Resources/PhotoStewardRuntime/Python.framework/Versions/3.13/bin/python3.13"
+      verify_binaries: "Contents/MacOS/PhotoCenterMenuBar,Contents/Resources/PhotoStewardRuntime/bin/python3,Contents/Resources/PhotoStewardRuntime/bin/opl-fs-scan,Contents/Resources/PhotoStewardRuntime/bin/photo-steward-photokit"
       preflight_command: |
+        rustup target add aarch64-apple-darwin x86_64-apple-darwin
+        cargo test --manifest-path native/opl-fs-scan/Cargo.toml
         python3 -m venv "$RUNNER_TEMP/pytest-venv"
         "$RUNNER_TEMP/pytest-venv/bin/python" -m pip install --quiet pytest PyYAML .
         "$RUNNER_TEMP/pytest-venv/bin/python" -m pytest tests -q
         zsh tests/test_menu_bar_app.sh
         zsh tests/test_release_packaging.sh
+        zsh tests/test_runtime_bundle.sh
         swift build --package-path app/PhotoCenterMenuBar -c release
         zsh tests/test_sparkle_updater_contract.sh
       build_app_command: 'PHOTO_STEWARD_SIGNING_IDENTITY="$OPL_SIGNING_IDENTITY" ./scripts/package_release.sh --app-only'

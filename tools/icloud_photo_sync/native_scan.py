@@ -15,6 +15,10 @@ def resolve_opl_fs_scan_bin() -> str | None:
     env_bin = os.environ.get("OPL_FS_SCAN_BIN", "").strip()
     if env_bin:
         candidates.append(Path(env_bin).expanduser())
+    runtime_root = os.environ.get("PHOTO_STEWARD_RUNTIME_ROOT", "").strip()
+    if runtime_root:
+        candidates.append(Path(runtime_root).expanduser() / "bin" / "opl-fs-scan")
+    candidates.append(repo_root / "bin" / "opl-fs-scan")
     candidates.append(repo_root / "native" / "opl-fs-scan" / "target" / "release" / "opl-fs-scan")
     candidates.append(Path.home() / ".local" / "bin" / "opl-fs-scan")
     which_bin = shutil.which("opl-fs-scan")

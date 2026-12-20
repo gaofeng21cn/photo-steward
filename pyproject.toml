@@ -10,7 +10,6 @@ readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
 dependencies = [
-  "osxphotos>=0.78.0",
   "tomli>=2.0.1; python_version < '3.11'",
 ]
 classifiers = [
@@ -22,6 +21,11 @@ classifiers = [
   "License :: OSI Approved :: Apache Software License",
 ]
 keywords = ["backup", "icloud", "macos", "photos", "sync"]
+
+[project.optional-dependencies]
+osxphotos = [
+  "osxphotos>=0.78.0",
+]
 
 [project.scripts]
 photo-steward = "tools.icloud_photo_sync.cli:main"

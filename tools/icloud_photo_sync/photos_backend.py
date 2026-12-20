@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import json
+import os
 import shutil
+import subprocess
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -110,19 +113,172 @@ def _is_video_path(path: Path) -> bool:
     return path.suffix.lower() in {".mov", ".mp4", ".m4v"}
 
 
+def resolve_photokit_helper_bin() -> str | None:
+    if os.environ.get("PHOTO_STEWARD_PHOTOKIT_DISABLE", "").strip().lower() in {"1", "true", "yes"}:
+        return None
+    repo_root = Path(__file__).resolve().parents[2]
+    candidates: list[Path] = []
+    explicit = os.environ.get("PHOTO_STEWARD_PHOTOKIT_BIN", "").strip()
+    if explicit:
+        candidates.append(Path(explicit).expanduser())
+    runtime_root = os.environ.get("PHOTO_STEWARD_RUNTIME_ROOT", "").strip()
+    if runtime_root:
+        candidates.append(Path(runtime_root).expanduser() / "bin" / "photo-steward-photokit")
+    candidates.extend(
+        [
+            repo_root / "bin" / "photo-steward-photokit",
+            repo_root / "app" / "PhotoCenterMenuBar" / ".build" / "release" / "photo-steward-photokit",
+            repo_root / "app" / "PhotoCenterMenuBar" / ".build" / "debug" / "photo-steward-photokit",
+        ]
+    )
+    for cand in candidates:
+        if cand.is_file() and os.access(cand, os.X_OK):
+            return str(cand)
+    return None
+
+
+class NativePhotoKitBackend:
+    """Zero-wheel macOS Photos backend powered by native Swift PhotoKit helper."""
+
+    def __init__(self, helper_bin: str | Path) -> None:
+        self.helper_bin = str(helper_bin)
+
+    def list_resources(self) -> list[PhotosResourceDescriptor]:
+        try:
+            proc = subprocess.run(
+                [self.helper_bin, "list"],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=180,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise _normalize_authorization_error(RuntimeError(f"photo-steward-photokit list failed: {exc}")) from exc
+
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout or f"exit code {proc.returncode}").strip()
+            raise _normalize_authorization_error(RuntimeError(detail))
+
+        try:
+            rows = json.loads(proc.stdout or "[]")
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(f"invalid JSON from photo-steward-photokit list: {exc}") from exc
+
+        descriptors: list[PhotosResourceDescriptor] = []
+        for row in rows:
+            local_path = _existing_file(row.get("local_path"))
+            reported_size = row.get("file_size")
+            size_int = int(reported_size) if isinstance(reported_size, int) else None
+            descriptors.append(
+                PhotosResourceDescriptor(
+                    asset_local_identifier=str(row["asset_local_identifier"]),
+                    asset_uuid=str(row["asset_uuid"]),
+                    media_type=int(row["media_type"]),
+                    media_subtypes=int(row["media_subtypes"]),
+                    creation_date=row.get("creation_date"),
+                    modification_date=row.get("modification_date"),
+                    resource_index=int(row["resource_index"]),
+                    resource_type=int(row["resource_type"]),
+                    original_filename=str(row["original_filename"]),
+                    uniform_type_identifier=row.get("uniform_type_identifier"),
+                    file_size=_resolve_file_size(local_path, size_int),
+                    local_path=local_path,
+                )
+            )
+        return descriptors
+
+    def export_resources_batch(self, requests: list[dict]) -> dict[str, dict]:
+        if not requests:
+            return {}
+        payload = json.dumps(
+            [
+                {
+                    "request_id": str(req["request_id"]),
+                    "asset_local_identifier": str(req["asset_local_identifier"]),
+                    "resource_index": int(req["resource_index"]),
+                    "output_path": str(req["output_path"]),
+                }
+                for req in requests
+            ],
+            ensure_ascii=False,
+        )
+        timeout_secs = max(300, min(3600, 120 * len(requests)))
+        try:
+            proc = subprocess.run(
+                [self.helper_bin, "export-batch"],
+                input=payload,
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=timeout_secs,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise _normalize_authorization_error(RuntimeError(f"photo-steward-photokit export-batch failed: {exc}")) from exc
+
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout or f"exit code {proc.returncode}").strip()
+            raise _normalize_authorization_error(RuntimeError(detail))
+
+        try:
+            parsed = json.loads(proc.stdout or "{}")
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(f"invalid JSON from photo-steward-photokit export-batch: {exc}") from exc
+
+        results: dict[str, dict] = {}
+        for req in requests:
+            rid = str(req["request_id"])
+            item = parsed.get(rid) or {}
+            err = item.get("error")
+            if isinstance(err, str) and _is_authorization_error(RuntimeError(err)):
+                raise _normalize_authorization_error(RuntimeError(err))
+            results[rid] = {
+                "request_id": rid,
+                "output_path": item.get("output_path"),
+                "error": err,
+            }
+        return results
+
+    def export_resource(self, asset_local_identifier: str, resource_index: int, output_path: Path) -> Path:
+        if resource_index not in (0, 1):
+            raise RuntimeError(f"resource index out of range: {resource_index}")
+        output_path = Path(output_path)
+        batch = self.export_resources_batch(
+            [
+                {
+                    "request_id": "single",
+                    "asset_local_identifier": asset_local_identifier,
+                    "resource_index": resource_index,
+                    "output_path": str(output_path),
+                }
+            ]
+        )
+        outcome = batch.get("single") or {}
+        if outcome.get("error"):
+            raise _normalize_authorization_error(RuntimeError(str(outcome["error"])))
+        resolved = Path(outcome.get("output_path") or output_path)
+        if not resolved.is_file():
+            raise RuntimeError(f"exported file missing: {resolved}")
+        return resolved
+
+
 def _import_osxphotos():
     try:
         import osxphotos  # type: ignore[import-not-found]
     except ModuleNotFoundError as exc:
         raise RuntimeError(
-            "osxphotos is not available in this Python runtime; "
-            "install photo-steward dependencies or use the bundled Photo Steward App runtime"
+            " neither native photo-steward-photokit helper nor optional osxphotos package is available; "
+            "build PhotoCenterMenuBar (photo-steward-photokit) or install photo-steward[osxphotos]"
         ) from exc
     return osxphotos
 
 
 class OSXPhotosBackend:
-    """Authoritative local macOS Photos library reader and iCloud original exporter via osxphotos."""
+    """Authoritative local macOS Photos library reader and iCloud original exporter.
+
+    Uses the bundled zero-wheel native Swift PhotoKit helper (`photo-steward-photokit`)
+    by default on live macOS libraries, while preserving optional `osxphotos` and
+    dependency-injected mock factories for unit tests and offline SQLite inspection.
+    """
 
     def __init__(
         self,
@@ -132,14 +288,35 @@ class OSXPhotosBackend:
         db_factory: Callable[..., Any] | None = None,
         exporter_factory: Callable[[Any], Any] | None = None,
         photokit_factory: Callable[[], Any] | None = None,
+        helper_bin: str | Path | None = None,
     ) -> None:
         self.library_path = Path(library_path) if library_path is not None else None
         self.db_path = Path(db_path) if db_path is not None else None
         self._db_factory = db_factory
         self._exporter_factory = exporter_factory
         self._photokit_factory = photokit_factory
+        self._explicit_helper_bin = str(helper_bin) if helper_bin is not None else None
         self._db: Any | None = None
         self._photokit_lib: Any | None = None
+
+    def _resolve_native_backend(self) -> NativePhotoKitBackend | None:
+        if (
+            self._db_factory is not None
+            or self._exporter_factory is not None
+            or self._photokit_factory is not None
+        ):
+            return None
+        if self._explicit_helper_bin is not None:
+            return NativePhotoKitBackend(self._explicit_helper_bin)
+        if self.db_path is not None:
+            return None
+        pref = os.environ.get("PHOTO_STEWARD_PHOTOS_BACKEND", "").strip().lower()
+        if pref == "osxphotos":
+            return None
+        helper = resolve_photokit_helper_bin()
+        if helper is not None:
+            return NativePhotoKitBackend(helper)
+        return None
 
     def _open_db(self) -> Any:
         if self._db is not None:
@@ -180,6 +357,10 @@ class OSXPhotosBackend:
         return self._photokit_lib
 
     def list_resources(self) -> list[PhotosResourceDescriptor]:
+        native = self._resolve_native_backend()
+        if native is not None:
+            return native.list_resources()
+
         db = self._open_db()
         try:
             photos = db.photos(images=True, movies=True, intrash=False)
@@ -351,6 +532,10 @@ class OSXPhotosBackend:
         raise RuntimeError(f"osxphotos export produced no output for {photo.uuid}:{resource_index}")
 
     def export_resource(self, asset_local_identifier: str, resource_index: int, output_path: Path) -> Path:
+        native = self._resolve_native_backend()
+        if native is not None:
+            return native.export_resource(asset_local_identifier, resource_index, Path(output_path))
+
         if resource_index not in (0, 1):
             raise RuntimeError(f"resource index out of range: {resource_index}")
 
@@ -413,6 +598,10 @@ class OSXPhotosBackend:
     def export_resources_batch(self, requests: list[dict]) -> dict[str, dict]:
         if not requests:
             return {}
+        native = self._resolve_native_backend()
+        if native is not None:
+            return native.export_resources_batch(requests)
+
         results: dict[str, dict] = {}
         for request in requests:
             request_id = request["request_id"]
