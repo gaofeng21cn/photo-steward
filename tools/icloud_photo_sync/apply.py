@@ -18,6 +18,20 @@ def _move_to_pool(source: Path, pool_root: Path, relative_path: str) -> Path:
     return destination
 
 
+def _move_companion_sidecars(source: Path, pool_root: Path, relative_path: str) -> None:
+    rel = Path(relative_path)
+    candidates = [
+        (source.with_name(f"{source.name}.xmp"), str(rel.with_name(f"{rel.name}.xmp"))),
+        (source.with_suffix(".xmp"), str(rel.with_suffix(".xmp"))),
+    ]
+    seen: set[Path] = set()
+    for sidecar_path, sidecar_rel in candidates:
+        if sidecar_path in seen or not sidecar_path.is_file():
+            continue
+        seen.add(sidecar_path)
+        _move_to_pool(sidecar_path, pool_root, sidecar_rel)
+
+
 def execute_apply(
     plan_dir: Path,
     nas_root: Path,
@@ -63,6 +77,7 @@ def execute_apply(
             receipt["deleted"]["guard_failed"] += 1
             return False
         _move_to_pool(source, deleted_pool_root, relative_path)
+        _move_companion_sidecars(source, deleted_pool_root, relative_path)
         moved_delete_paths.add(relative_path)
         receipt["deleted"]["moved"] += 1
         receipt["deleted"]["bytes"] += int(item.get("bytes", 0))

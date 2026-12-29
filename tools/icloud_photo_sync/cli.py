@@ -26,6 +26,8 @@ from .jobs import (
     run_plan_job,
     run_todo_plan_job,
 )
+from .auto_sync import run_auto_sync
+from .metadata_sync import run_metadata_sync
 from .mounts import MountContractError, inspect_mount
 from .modern_ops import (
     generate_immich_readonly_preset,
@@ -109,8 +111,31 @@ def _apply_config_defaults(args: argparse.Namespace, config) -> None:
     if args.command == "backup-onedrive" and args.onedrive_root is None:
         args.onedrive_root = defaults["onedrive_root"]
 
-    if args.command in {"todo-plan", "todo-plan-job"}:
+    if args.command == "todo-plan-job":
         for field in ("source_root", "target_root", "review_root"):
+            if getattr(args, field) is None:
+                setattr(args, field, defaults[field])
+
+    if args.command in {"todo-plan"}:
+        for field in ("source_root", "target_root", "review_root"):
+            if getattr(args, field) is None:
+                setattr(args, field, defaults[field])
+
+    if args.command == "auto-sync":
+        for field in (
+            "max_auto_delete_count",
+            "max_auto_delete_bytes",
+            "smb_url",
+            "nas_ssh_host",
+            "nas_home_path",
+            "edited_root",
+            "albums_root",
+        ):
+            if getattr(args, field) is None:
+                setattr(args, field, defaults[field])
+
+    if args.command == "sync-metadata":
+        for field in ("nas_ssh_host", "nas_home_path", "edited_root", "albums_root"):
             if getattr(args, field) is None:
                 setattr(args, field, defaults[field])
 
@@ -182,6 +207,30 @@ def _require_arguments(args: argparse.Namespace) -> None:
         ),
         "todo-plan": ("source_root", "target_root", "review_root", "logs_root"),
         "todo-plan-job": ("source_root", "target_root", "review_root", "logs_root", "status_dir"),
+        "auto-sync": (
+            "library_path",
+            "db_path",
+            "nas_root",
+            "deleted_root",
+            "logs_root",
+            "state_db",
+            "status_dir",
+            "stage_dir",
+            "nas_mount_root",
+            "expected_nas_filesystem",
+        ),
+        "sync-metadata": (
+            "library_path",
+            "db_path",
+            "nas_root",
+            "deleted_root",
+            "logs_root",
+            "state_db",
+            "status_dir",
+            "stage_dir",
+            "nas_mount_root",
+            "expected_nas_filesystem",
+        ),
     }
     missing = [field for field in required_fields.get(args.command, ()) if getattr(args, field, None) is None]
     if missing:
@@ -437,8 +486,62 @@ def build_parser() -> argparse.ArgumentParser:
     )
     immich_parser.add_argument("--mirror-root", type=Path, required=True)
     immich_parser.add_argument("--container-path", default="/usr/src/app/external/icloud-mirror")
+    immich_parser.add_argument("--edited-root", type=Path)
+    immich_parser.add_argument("--edited-container-path", default="/usr/src/app/external/icloud-edited")
     immich_parser.add_argument("--out", type=Path)
     immich_parser.add_argument("--json", action="store_true")
+
+    auto_sync_parser = subparsers.add_parser(
+        "auto-sync",
+        help="run watermark-gated, threshold-guarded single-flight auto-sync",
+    )
+    auto_sync_parser.add_argument("--library-path", type=Path)
+    auto_sync_parser.add_argument("--db-path", type=Path)
+    auto_sync_parser.add_argument("--nas-root", type=Path)
+    auto_sync_parser.add_argument("--deleted-root", type=Path)
+    auto_sync_parser.add_argument("--logs-root", type=Path)
+    auto_sync_parser.add_argument("--state-db", type=Path)
+    auto_sync_parser.add_argument("--status-dir", type=Path)
+    auto_sync_parser.add_argument("--stage-dir", type=Path)
+    auto_sync_parser.add_argument("--max-auto-delete-count", type=int)
+    auto_sync_parser.add_argument("--max-auto-delete-bytes", type=int)
+    auto_sync_parser.add_argument("--smb-url")
+    auto_sync_parser.add_argument("--auto-mount", action="store_true")
+    auto_sync_parser.add_argument("--nas-ssh-host")
+    auto_sync_parser.add_argument("--nas-home-path")
+    auto_sync_parser.add_argument("--edited-root", type=Path)
+    auto_sync_parser.add_argument("--albums-root", type=Path)
+    auto_sync_parser.add_argument("--force", action="store_true")
+    auto_sync_parser.add_argument("--dry-run", action="store_true")
+    auto_sync_parser.add_argument("--no-metadata", action="store_true")
+    auto_sync_parser.add_argument("--no-edited", action="store_true")
+    auto_sync_parser.add_argument("--no-albums", action="store_true")
+    auto_sync_parser.add_argument("--notify", action="store_true")
+    auto_sync_parser.add_argument("--json", action="store_true")
+    _add_nas_mount_contract(auto_sync_parser)
+
+    meta_parser = subparsers.add_parser(
+        "sync-metadata",
+        help="sync XMP sidecars, edited renditions, and album manifest/hardlinks",
+    )
+    meta_parser.add_argument("--library-path", type=Path)
+    meta_parser.add_argument("--db-path", type=Path)
+    meta_parser.add_argument("--nas-root", type=Path)
+    meta_parser.add_argument("--edited-root", type=Path)
+    meta_parser.add_argument("--quarantine-root", dest="deleted_root", type=Path)
+    meta_parser.add_argument("--logs-root", type=Path)
+    meta_parser.add_argument("--state-db", type=Path)
+    meta_parser.add_argument("--status-dir", type=Path)
+    meta_parser.add_argument("--stage-dir", type=Path)
+    meta_parser.add_argument("--albums-root", type=Path)
+    meta_parser.add_argument("--nas-ssh-host")
+    meta_parser.add_argument("--nas-home-path")
+    meta_parser.add_argument("--no-xmp", action="store_true")
+    meta_parser.add_argument("--no-edited", action="store_true")
+    meta_parser.add_argument("--no-albums", action="store_true")
+    meta_parser.add_argument("--dry-run", action="store_true")
+    meta_parser.add_argument("--json", action="store_true")
+    _add_nas_mount_contract(meta_parser)
 
     return parser
 
@@ -463,7 +566,12 @@ def main(argv: list[str] | None = None) -> int:
             return 2
 
     if args.command == "immich-preset":
-        preset = generate_immich_readonly_preset(args.mirror_root, container_mount_path=args.container_path)
+        preset = generate_immich_readonly_preset(
+            args.mirror_root,
+            container_mount_path=args.container_path,
+            edited_root=args.edited_root,
+            edited_container_mount_path=args.edited_container_path,
+        )
         if args.out is not None:
             args.out.parent.mkdir(parents=True, exist_ok=True)
             args.out.write_text(preset["compose_override_yaml"], encoding="utf-8")
@@ -824,6 +932,63 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "todo-apply":
         receipt_path = apply_folder_plan(Path(args.plan_dir))
         return _print_receipt_result(receipt_path)
+
+    if args.command == "auto-sync":
+        export_metadata = bool(config.export_metadata) and not args.no_metadata
+        include_edited = bool(config.include_edited) and not args.no_edited
+        project_albums = bool(config.project_albums) and not args.no_albums
+        result = run_auto_sync(
+            library_path=args.library_path,
+            db_path=args.db_path,
+            nas_root=args.nas_root,
+            deleted_root=args.deleted_root,
+            logs_root=args.logs_root,
+            state_db=args.state_db,
+            status_dir=args.status_dir,
+            stage_dir=args.stage_dir,
+            nas_mount_root=args.nas_mount_root,
+            expected_nas_filesystem=args.expected_nas_filesystem,
+            max_auto_delete_count=args.max_auto_delete_count,
+            max_auto_delete_bytes=args.max_auto_delete_bytes,
+            smb_url=args.smb_url,
+            auto_mount=args.auto_mount,
+            nas_ssh_host=args.nas_ssh_host,
+            nas_home_path=args.nas_home_path,
+            edited_root=args.edited_root,
+            albums_root=args.albums_root,
+            export_metadata=export_metadata,
+            include_edited=include_edited,
+            project_albums=project_albums,
+            force=args.force,
+            dry_run=args.dry_run,
+            notify=args.notify,
+        )
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return int(result.get("exit_code", 0 if result.get("status") not in {"failed"} else 1))
+
+    if args.command == "sync-metadata":
+        if _preflight_or_report(args) is None:
+            return 75
+        result = run_metadata_sync(
+            library_path=args.library_path,
+            db_path=args.db_path,
+            nas_root=args.nas_root,
+            quarantine_root=args.deleted_root,
+            receipts_root=args.logs_root,
+            state_db=args.state_db,
+            status_dir=args.status_dir,
+            stage_dir=args.stage_dir,
+            edited_root=args.edited_root,
+            albums_root=args.albums_root,
+            nas_ssh_host=args.nas_ssh_host,
+            nas_home_path=args.nas_home_path,
+            enable_xmp=not args.no_xmp,
+            enable_edited=not args.no_edited,
+            enable_albums=not args.no_albums,
+            dry_run=args.dry_run,
+        )
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0
 
     if args.command == "todo-plan-job":
         try:

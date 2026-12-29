@@ -100,7 +100,14 @@ cache_dir = "~/Library/Caches/Photo Steward"
 | `backup.onedrive_root` | Optional off-site backup destination. Omit `[backup]` when unused. |
 
 The optional `[extensions.todo]` table accepts `source_root`, `target_root`,
-and `review_root`. It is intentionally excluded from the normal photo setup.
+and `review_root`. It is intentionally excluded from the normal photo
+quick-start path.
+
+The optional `[auto_sync]` table configures `photo-steward auto-sync` and
+`photo-steward sync-metadata` with `max_auto_delete_count`,
+`max_auto_delete_bytes`, `smb_url` (no embedded password; Keychain only),
+`nas_ssh_host`, `nas_home_path`, `edited_root`, `albums_root`,
+`export_metadata`, `include_edited`, and `project_albums`.
 
 The App does not store NAS passwords or cloud tokens. NAS authentication belongs
 to the macOS network-volume mount, and optional backup adapters keep their own

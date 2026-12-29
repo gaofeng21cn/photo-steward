@@ -129,3 +129,12 @@ raise SystemExit(2)
     backend = OSXPhotosBackend(library_path=tmp_path / "Photos.photoslibrary", helper_bin=helper)
     with pytest.raises(PhotosAuthorizationError, match="photos authorization unavailable"):
         backend.list_resources()
+
+
+def test_resolve_native_backend_allows_default_library_db_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    helper = _write_fake_photokit_helper(tmp_path / "photo-steward-photokit", "raise SystemExit(0)\n")
+    monkeypatch.setenv("PHOTO_STEWARD_PHOTOKIT_BIN", str(helper))
+    lib = tmp_path / "Photos.photoslibrary"
+    default_db = lib / "database" / "Photos.sqlite"
+    assert OSXPhotosBackend(library_path=lib, db_path=default_db)._resolve_native_backend() is not None
+    assert OSXPhotosBackend(library_path=lib, db_path=tmp_path / "custom.sqlite")._resolve_native_backend() is None

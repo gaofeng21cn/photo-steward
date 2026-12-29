@@ -215,3 +215,37 @@ def test_resolve_config_path_losslessly_adopts_legacy_config_while_preserving_ru
     assert canonical_cfg.with_name("active-config-path").read_text(encoding="utf-8") == f"{canonical_cfg}\n"
     assert canonical_cfg.with_name("migration-receipt.json").is_file()
     assert (runtime_dir / ".installed").is_file()
+
+
+def test_auto_sync_config_and_rejects_smb_password(tmp_path: Path) -> None:
+    good = tmp_path / "good.toml"
+    _write_config(
+        good,
+        tmp_path,
+        extra=f"""
+[auto_sync]
+max_auto_delete_count = 15
+max_auto_delete_bytes = 1048576
+smb_url = "smb://alice@nas.local/home"
+nas_ssh_host = "nas-home"
+nas_home_path = "/volume1/homes/alice"
+edited_root = "{tmp_path / 'nas' / 'Photos_Edited'}"
+albums_root = "{tmp_path / 'nas' / 'Photos_Albums'}"
+export_metadata = true
+include_edited = true
+project_albums = true
+""",
+    )
+    cfg = load_config(good)
+    assert cfg.max_auto_delete_count == 15
+    assert cfg.smb_url == "smb://alice@nas.local/home"
+    assert cfg.edited_root == tmp_path / "nas" / "Photos_Edited"
+
+    bad = tmp_path / "bad.toml"
+    _write_config(
+        bad,
+        tmp_path,
+        extra='\n[auto_sync]\nsmb_url = "smb://alice:secret@nas.local/home"\n',
+    )
+    with pytest.raises(ConfigError, match="must not contain a password"):
+        load_config(bad)

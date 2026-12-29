@@ -260,6 +260,85 @@ class NativePhotoKitBackend:
             raise RuntimeError(f"exported file missing: {resolved}")
         return resolved
 
+    def list_metadata(self) -> dict[str, Any]:
+        try:
+            proc = subprocess.run(
+                [self.helper_bin, "list-metadata"],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=180,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise _normalize_authorization_error(RuntimeError(f"photo-steward-photokit list-metadata failed: {exc}")) from exc
+
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout or f"exit code {proc.returncode}").strip()
+            raise _normalize_authorization_error(RuntimeError(detail))
+
+        try:
+            parsed = json.loads(proc.stdout or "{}")
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(f"invalid JSON from photo-steward-photokit list-metadata: {exc}") from exc
+        if not isinstance(parsed, dict):
+            return {"assets": {}, "albums": []}
+        return {
+            "assets": parsed.get("assets") if isinstance(parsed.get("assets"), dict) else {},
+            "albums": parsed.get("albums") if isinstance(parsed.get("albums"), list) else [],
+        }
+
+    def export_edited_batch(self, requests: list[dict]) -> dict[str, dict]:
+        if not requests:
+            return {}
+        payload = json.dumps(
+            [
+                {
+                    "request_id": str(req["request_id"]),
+                    "asset_local_identifier": str(req["asset_local_identifier"]),
+                    "output_path": str(req["output_path"]),
+                }
+                for req in requests
+            ],
+            ensure_ascii=False,
+        )
+        timeout_secs = max(300, min(3600, 120 * len(requests)))
+        try:
+            proc = subprocess.run(
+                [self.helper_bin, "export-edited-batch"],
+                input=payload,
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=timeout_secs,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise _normalize_authorization_error(
+                RuntimeError(f"photo-steward-photokit export-edited-batch failed: {exc}")
+            ) from exc
+
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout or f"exit code {proc.returncode}").strip()
+            raise _normalize_authorization_error(RuntimeError(detail))
+
+        try:
+            parsed = json.loads(proc.stdout or "{}")
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(f"invalid JSON from photo-steward-photokit export-edited-batch: {exc}") from exc
+
+        results: dict[str, dict] = {}
+        for req in requests:
+            rid = str(req["request_id"])
+            item = parsed.get(rid) or {}
+            err = item.get("error")
+            if isinstance(err, str) and _is_authorization_error(RuntimeError(err)):
+                raise _normalize_authorization_error(RuntimeError(err))
+            results[rid] = {
+                "request_id": rid,
+                "output_path": item.get("output_path"),
+                "error": err,
+            }
+        return results
+
 
 def _import_osxphotos():
     try:
@@ -308,7 +387,11 @@ class OSXPhotosBackend:
             return None
         if self._explicit_helper_bin is not None:
             return NativePhotoKitBackend(self._explicit_helper_bin)
-        if self.db_path is not None:
+        if self.db_path is not None and (
+            self.library_path is None
+            or self.db_path.expanduser().resolve(strict=False)
+            != (self.library_path / "database" / "Photos.sqlite").expanduser().resolve(strict=False)
+        ):
             return None
         pref = os.environ.get("PHOTO_STEWARD_PHOTOS_BACKEND", "").strip().lower()
         if pref == "osxphotos":
@@ -625,3 +708,24 @@ class OSXPhotosBackend:
                     "error": str(exc),
                 }
         return results
+
+    def list_metadata(self) -> dict[str, Any]:
+        native = self._resolve_native_backend()
+        if native is not None:
+            return native.list_metadata()
+        return {"assets": {}, "albums": []}
+
+    def export_edited_batch(self, requests: list[dict]) -> dict[str, dict]:
+        if not requests:
+            return {}
+        native = self._resolve_native_backend()
+        if native is not None:
+            return native.export_edited_batch(requests)
+        return {
+            str(req["request_id"]): {
+                "request_id": str(req["request_id"]),
+                "output_path": None,
+                "error": "native PhotoKit helper unavailable for edited export",
+            }
+            for req in requests
+        }

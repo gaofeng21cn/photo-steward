@@ -123,3 +123,32 @@ def test_apply_retention_dry_run_never_deletes(tmp_path: Path, monkeypatch) -> N
     payload = json.loads(receipts[-1].read_text(encoding="utf-8"))
     assert payload["retention"]["status"] == "dry_run"
     assert payload["retention"]["deleted_roots"] == []
+
+
+def test_project_albums_only_creates_hardlinks(tmp_path: Path, monkeypatch, capsys) -> None:
+    nas_home = tmp_path / "home"
+    photos = nas_home / "Photos" / "2026" / "05"
+    photos.mkdir(parents=True)
+    src = photos / "PIC.JPG"
+    src.write_bytes(b"jpg")
+    manifest = nas_home / "Photos_SyncLogs" / "latest_albums_manifest.json"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text(
+        json.dumps({"albums": [{"title": "Favs", "dir_name": "Favs", "relative_paths": ["2026/05/PIC.JPG"]}]}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            str(MODULE_PATH),
+            "--nas-home",
+            str(nas_home),
+            "--project-albums-only",
+            "--albums-manifest",
+            str(manifest),
+        ],
+    )
+    assert nas_worker.main() == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["status"] == "success" and out["linked"] == 1
+    assert (nas_home / "Photos_Albums" / "Favs" / "PIC.JPG").stat().st_ino == src.stat().st_ino
