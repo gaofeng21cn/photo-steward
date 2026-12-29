@@ -63,13 +63,19 @@ def _find_join_table(
     prefix: str,
     left_hints: tuple[str, ...],
     right_hints: tuple[str, ...],
+    exclude_substrings: tuple[str, ...] = (),
 ) -> tuple[str, str, str] | None:
     for table in sorted(tables):
         if not table.startswith(prefix):
             continue
+        if any(ex in table for ex in exclude_substrings):
+            continue
         cols = _table_columns(conn, table)
-        left_col = next((c for c in cols if any(h in c for h in left_hints)), None)
-        right_col = next((c for c in cols if any(h in c for h in right_hints) and c != left_col), None)
+        left_col = next((c for c in cols if any(h in c for h in left_hints) and not any(ex in c for ex in exclude_substrings)), None)
+        right_col = next(
+            (c for c in cols if any(h in c for h in right_hints) and c != left_col and not any(ex in c for ex in exclude_substrings)),
+            None,
+        )
         if left_col and right_col:
             return table, left_col, right_col
     return None
@@ -179,6 +185,7 @@ def read_sqlite_metadata(library_or_db: Path) -> dict[str, Any]:
                 prefix="Z_",
                 left_hints=("ALBUMS",),
                 right_hints=("ASSETS",),
+                exclude_substrings=("KEYASSETS", "MEMORIES", "SUGGESTIONS"),
             )
             if alb_join and {"Z_PK", "ZTITLE", "ZKIND"}.issubset(alb_cols):
                 join_table, alb_col, asset_col = alb_join
