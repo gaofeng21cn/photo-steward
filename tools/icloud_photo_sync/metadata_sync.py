@@ -784,8 +784,7 @@ def trigger_nas_album_projection(
 def _load_all_bindings(state_db: Path) -> dict[str, str]:
     store = StateStore(state_db)
     try:
-        rows = store.connection.execute("SELECT resource_key, nas_relative_path FROM bindings").fetchall()
-        return {str(row[0]): str(row[1]) for row in rows}
+        return store.list_bindings()
     finally:
         store.close()
 

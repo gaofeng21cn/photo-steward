@@ -170,6 +170,10 @@ class StateStore:
         ).fetchone()
         return None if row is None else str(row["relative_path"])
 
+    def list_bindings(self) -> dict[str, str]:
+        rows = self._conn.execute("SELECT resource_key, relative_path FROM path_bindings").fetchall()
+        return {str(row["resource_key"]): str(row["relative_path"]) for row in rows}
+
     def upsert_binding(self, resource_key: str, relative_path: str, plan_id: str) -> None:
         self._conn.execute(
             """

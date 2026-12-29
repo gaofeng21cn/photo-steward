@@ -217,3 +217,59 @@ def test_album_hardlink_projection_and_sqlite_reader(tmp_path: Path) -> None:
     assert meta["assets"]["UUID-1"]["keywords"] == ["vacation"]
     assert meta["assets"]["UUID-1"]["albums"] == ["Summer"]
     assert meta["albums"][0]["title"] == "Summer"
+
+
+def test_run_metadata_sync_end_to_end_with_state_store(tmp_path: Path) -> None:
+    from tools.icloud_photo_sync.metadata_sync import run_metadata_sync
+
+    nas = tmp_path / "nas"
+    photos = nas / "Photos"
+    albums = nas / "Photos_Albums"
+    quarantine = nas / "Quarantine"
+    receipts = nas / "Receipts"
+    state_dir = tmp_path / "state"
+    (photos / "2026/07").mkdir(parents=True)
+    img = photos / "2026/07/DEMO.JPG"
+    img.write_bytes(b"demo")
+    state_db = state_dir / "state.sqlite3"
+    store = StateStore(state_db)
+    store.upsert_bindings({"UUID-E2E:0:DEMO.JPG": "2026/07/DEMO.JPG"}, "p-e2e")
+    store.close()
+
+    lib_db = tmp_path / "Lib.photoslibrary" / "database" / "Photos.sqlite"
+    lib_db.parent.mkdir(parents=True)
+    conn = sqlite3.connect(lib_db)
+    conn.executescript(
+        """
+        CREATE TABLE ZASSET (Z_PK INTEGER PRIMARY KEY, ZUUID TEXT, ZFAVORITE INTEGER, ZTRASHEDSTATE INTEGER);
+        CREATE TABLE ZGENERICALBUM (Z_PK INTEGER PRIMARY KEY, ZUUID TEXT, ZTITLE TEXT, ZKIND INTEGER, ZTRASHEDSTATE INTEGER);
+        CREATE TABLE Z_34ASSETS (Z_34ALBUMS INTEGER, Z_3ASSETS INTEGER);
+        INSERT INTO ZASSET VALUES (1, 'UUID-E2E', 1, 0);
+        INSERT INTO ZGENERICALBUM VALUES (2, 'ALB-E2E', 'Trips', 2, 0);
+        INSERT INTO Z_34ASSETS VALUES (2, 1);
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    class DeniedBackend:
+        def list_metadata(self):
+            raise RuntimeError("photos authorization unavailable")
+
+    res = run_metadata_sync(
+        library_path=lib_db.parent.parent,
+        db_path=lib_db,
+        nas_root=photos,
+        quarantine_root=quarantine,
+        receipts_root=receipts,
+        state_db=state_db,
+        status_dir=state_dir / "status",
+        stage_dir=tmp_path / "stage",
+        albums_root=albums,
+        enable_edited=False,
+        photos_backend=DeniedBackend(),  # type: ignore[arg-type]
+    )
+    assert res["binding_count"] == 1
+    assert res["xmp"]["written"] == 1
+    assert res["albums"]["projection"]["linked"] == 1
+    assert (albums / "Trips" / "DEMO.JPG").stat().st_ino == img.stat().st_ino
