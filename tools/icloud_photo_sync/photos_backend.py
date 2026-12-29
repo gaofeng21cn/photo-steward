@@ -387,7 +387,11 @@ class OSXPhotosBackend:
             return None
         if self._explicit_helper_bin is not None:
             return NativePhotoKitBackend(self._explicit_helper_bin)
-        if self.db_path is not None:
+        if self.db_path is not None and (
+            self.library_path is None
+            or self.db_path.expanduser().resolve(strict=False)
+            != (self.library_path / "database" / "Photos.sqlite").expanduser().resolve(strict=False)
+        ):
             return None
         pref = os.environ.get("PHOTO_STEWARD_PHOTOS_BACKEND", "").strip().lower()
         if pref == "osxphotos":
