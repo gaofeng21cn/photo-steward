@@ -7,6 +7,7 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 try:
     import tomllib
@@ -23,12 +24,24 @@ CONFIG_ENV_VAR = "PHOTO_STEWARD_CONFIG"
 LEGACY_CONFIG_ENV_VAR = "ICLOUD_PHOTO_SYNC_CONFIG"
 SCHEMA_VERSION = 1
 SENSITIVE_KEYWORDS = {"api_key", "credential", "password", "secret", "token"}
-TOP_LEVEL_KEYS = {"schema_version", "photos", "mirror", "runtime", "backup", "extensions"}
+TOP_LEVEL_KEYS = {"schema_version", "photos", "mirror", "runtime", "backup", "auto_sync", "extensions"}
 TABLE_KEYS = {
     "photos": {"library_path", "database_path"},
     "mirror": {"mount_root", "photos_root", "quarantine_root", "receipts_root", "expected_filesystem"},
     "runtime": {"state_dir", "cache_dir", "state_db", "status_dir", "stage_dir"},
     "backup": {"onedrive_root"},
+    "auto_sync": {
+        "max_auto_delete_count",
+        "max_auto_delete_bytes",
+        "smb_url",
+        "nas_ssh_host",
+        "nas_home_path",
+        "edited_root",
+        "albums_root",
+        "export_metadata",
+        "include_edited",
+        "project_albums",
+    },
     "extensions": {"todo"},
     "extensions.todo": {"source_root", "target_root", "review_root"},
 }
@@ -96,8 +109,18 @@ class PhotoStewardConfig:
     todo_source_root: Path | None
     todo_target_root: Path | None
     todo_review_root: Path | None
+    max_auto_delete_count: int = 30
+    max_auto_delete_bytes: int = 2_147_483_648
+    smb_url: str | None = None
+    nas_ssh_host: str | None = None
+    nas_home_path: str | None = None
+    edited_root: Path | None = None
+    albums_root: Path | None = None
+    export_metadata: bool = True
+    include_edited: bool = True
+    project_albums: bool = True
 
-    def cli_defaults(self) -> dict[str, Path | str | None]:
+    def cli_defaults(self) -> dict[str, Path | str | int | bool | None]:
         return {
             "library_path": self.library_path,
             "db_path": self.database_path,
@@ -115,6 +138,16 @@ class PhotoStewardConfig:
             "source_root": self.todo_source_root,
             "target_root": self.todo_target_root,
             "review_root": self.todo_review_root,
+            "max_auto_delete_count": self.max_auto_delete_count,
+            "max_auto_delete_bytes": self.max_auto_delete_bytes,
+            "smb_url": self.smb_url,
+            "nas_ssh_host": self.nas_ssh_host,
+            "nas_home_path": self.nas_home_path,
+            "edited_root": self.edited_root,
+            "albums_root": self.albums_root,
+            "export_metadata": self.export_metadata,
+            "include_edited": self.include_edited,
+            "project_albums": self.project_albums,
         }
 
     def summary(self) -> dict[str, object]:
@@ -126,6 +159,7 @@ class PhotoStewardConfig:
             "mirror_photos_root": str(self.photos_root),
             "runtime_state_dir": str(self.state_dir),
             "backup_configured": self.onedrive_root is not None,
+            "auto_sync_configured": self.smb_url is not None or self.edited_root is not None or self.albums_root is not None,
             "todo_extension_configured": self.todo_source_root is not None,
         }
 
@@ -363,6 +397,7 @@ def load_config(path: Path) -> PhotoStewardConfig:
     mirror = _table(payload, "mirror")
     runtime = _table(payload, "runtime")
     backup = _optional_table(payload, "backup")
+    auto_sync = _optional_table(payload, "auto_sync")
     extensions = _optional_table(payload, "extensions")
     todo = _optional_table(extensions, "todo") if extensions is not None else None
     _validate_known_keys(photos, TABLE_KEYS["photos"], "photos")
@@ -370,6 +405,8 @@ def load_config(path: Path) -> PhotoStewardConfig:
     _validate_known_keys(runtime, TABLE_KEYS["runtime"], "runtime")
     if backup is not None:
         _validate_known_keys(backup, TABLE_KEYS["backup"], "backup")
+    if auto_sync is not None:
+        _validate_known_keys(auto_sync, TABLE_KEYS["auto_sync"], "auto_sync")
     if extensions is not None:
         _validate_known_keys(extensions, TABLE_KEYS["extensions"], "extensions")
     if todo is not None:
@@ -405,6 +442,46 @@ def load_config(path: Path) -> PhotoStewardConfig:
         todo_target_root = _path_value(todo, "target_root", "extensions.todo.target_root")
         todo_review_root = _path_value(todo, "review_root", "extensions.todo.review_root")
 
+    max_auto_delete_count = 30
+    max_auto_delete_bytes = 2_147_483_648
+    smb_url: str | None = None
+    nas_ssh_host: str | None = None
+    nas_home_path: str | None = None
+    edited_root: Path | None = None
+    albums_root: Path | None = None
+    export_metadata = True
+    include_edited = True
+    project_albums = True
+    if auto_sync is not None:
+        if "max_auto_delete_count" in auto_sync:
+            val = auto_sync["max_auto_delete_count"]
+            if not isinstance(val, int) or isinstance(val, bool) or val < 0:
+                raise ConfigError("auto_sync.max_auto_delete_count must be a non-negative integer")
+            max_auto_delete_count = val
+        if "max_auto_delete_bytes" in auto_sync:
+            val = auto_sync["max_auto_delete_bytes"]
+            if not isinstance(val, int) or isinstance(val, bool) or val < 0:
+                raise ConfigError("auto_sync.max_auto_delete_bytes must be a non-negative integer")
+            max_auto_delete_bytes = val
+        if "smb_url" in auto_sync:
+            smb_url = _validate_smb_url(_string_value(auto_sync, "smb_url", "auto_sync.smb_url"))
+        if "nas_ssh_host" in auto_sync:
+            nas_ssh_host = _string_value(auto_sync, "nas_ssh_host", "auto_sync.nas_ssh_host")
+        if "nas_home_path" in auto_sync:
+            nas_home_path = _string_value(auto_sync, "nas_home_path", "auto_sync.nas_home_path")
+        if "edited_root" in auto_sync:
+            edited_root = _path_value(auto_sync, "edited_root", "auto_sync.edited_root")
+            _ensure_within_mount(edited_root, mount_root, "auto_sync.edited_root")
+        if "albums_root" in auto_sync:
+            albums_root = _path_value(auto_sync, "albums_root", "auto_sync.albums_root")
+            _ensure_within_mount(albums_root, mount_root, "auto_sync.albums_root")
+        for bool_key in ("export_metadata", "include_edited", "project_albums"):
+            if bool_key in auto_sync and not isinstance(auto_sync[bool_key], bool):
+                raise ConfigError(f"auto_sync.{bool_key} must be a boolean")
+        export_metadata = bool(auto_sync.get("export_metadata", True))
+        include_edited = bool(auto_sync.get("include_edited", True))
+        project_albums = bool(auto_sync.get("project_albums", True))
+
     return PhotoStewardConfig(
         path=resolved_path,
         library_path=library_path,
@@ -423,6 +500,16 @@ def load_config(path: Path) -> PhotoStewardConfig:
         todo_source_root=todo_source_root,
         todo_target_root=todo_target_root,
         todo_review_root=todo_review_root,
+        max_auto_delete_count=max_auto_delete_count,
+        max_auto_delete_bytes=max_auto_delete_bytes,
+        smb_url=smb_url,
+        nas_ssh_host=nas_ssh_host,
+        nas_home_path=nas_home_path,
+        edited_root=edited_root,
+        albums_root=albums_root,
+        export_metadata=export_metadata,
+        include_edited=include_edited,
+        project_albums=project_albums,
     )
 
 
@@ -490,6 +577,15 @@ def _validate_no_secrets(value: Any, path: tuple[str, ...] = ()) -> None:
                     f"{'.'.join((*path, key))} must not be stored in config.toml; use Keychain or the adapter's own store"
                 )
             _validate_no_secrets(nested_value, (*path, key))
+
+
+def _validate_smb_url(raw_url: str) -> str:
+    parsed = urlsplit(raw_url)
+    if parsed.scheme.lower() != "smb" or not parsed.hostname:
+        raise ConfigError("auto_sync.smb_url must start with smb:// and include a host")
+    if parsed.password is not None:
+        raise ConfigError("auto_sync.smb_url must not contain a password; store SMB credentials in Keychain")
+    return raw_url
 
 
 def _validate_known_keys(table: dict[str, Any], allowed_keys: set[str], label: str) -> None:

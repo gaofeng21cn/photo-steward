@@ -98,7 +98,7 @@ def _iter_nas_files(nas_root: Path, fingerprinter: FingerprintService) -> list[N
 
     for dirpath, dirnames, filenames in os.walk(nas_root, onerror=raise_walk_error):
         dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
-        for filename in sorted(name for name in filenames if not name.startswith(".")):
+        for filename in sorted(name for name in filenames if not name.startswith(".") and not name.lower().endswith(".xmp")):
             path = Path(dirpath) / filename
             try:
                 is_file = path.is_file()

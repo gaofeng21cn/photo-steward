@@ -87,10 +87,12 @@ def test_sharded_mirror_scrub_verifies_complete_weekly_coverage_and_flags_corrup
 
 
 def test_immich_readonly_preset_enforces_ro_bind_mount(tmp_path: Path) -> None:
-    preset = generate_immich_readonly_preset(tmp_path / "NASPhotos")
+    preset = generate_immich_readonly_preset(tmp_path / "NASPhotos", edited_root=tmp_path / "NASEdited")
     assert preset["mount_mode"] == "ro"
     assert "read_only: true" in preset["compose_override_yaml"]
+    assert "/usr/src/app/external/icloud-edited" in preset["compose_override_yaml"]
     assert "quarantine" in preset["immichignore"]
+    assert "@eaDir" in preset["immichignore"]
 
 
 def test_photos_watermark_supports_modern_macos_zasset_schema(tmp_path: Path) -> None:

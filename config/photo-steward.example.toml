@@ -25,3 +25,16 @@ cache_dir = "~/Library/Caches/Photo Steward"
 # Optional off-site backup adapter:
 # [backup]
 # onedrive_root = "~/OneDrive/Backup/PhotoSteward"
+
+# Optional low-friction tiered auto-sync and metadata/album projection:
+# [auto_sync]
+# max_auto_delete_count = 30
+# max_auto_delete_bytes = 2147483648
+# smb_url = "smb://user@nas-host/share"
+# nas_ssh_host = "nas-host"
+# nas_home_path = "/volume1/homes/user"
+# edited_root = "/Volumes/your-nas/Photos_Edited"
+# albums_root = "/Volumes/your-nas/Photos_Albums"
+# export_metadata = true
+# include_edited = true
+# project_albums = true
