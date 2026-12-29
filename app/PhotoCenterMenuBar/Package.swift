@@ -27,7 +27,16 @@ let package = Package(
         ),
         .executableTarget(
             name: "PhotoStewardPhotoKit",
-            dependencies: []
+            dependencies: [],
+            exclude: ["Info.plist"],
+            linkerSettings: [
+                .unsafeFlags([
+                    "-Xlinker", "-sectcreate",
+                    "-Xlinker", "__TEXT",
+                    "-Xlinker", "__info_plist",
+                    "-Xlinker", "Sources/PhotoStewardPhotoKit/Info.plist",
+                ])
+            ]
         )
     ]
 )
