@@ -127,6 +127,30 @@ def test_sqlite_photos_backend_metadata_and_edited_export(tmp_path: Path) -> Non
     assert res["v"]["error"] is None and out_vid.read_bytes() == b"vid-edited"
 
 
+def test_sqlite_backend_gracefully_reports_photokit_auth_error_on_fallback(tmp_path: Path) -> None:
+    from tools.icloud_photo_sync.photos_backend import PhotosAuthorizationError
+
+    lib = _create_synthetic_library(tmp_path)
+
+    class DeniedFallback:
+        def export_edited_batch(self, requests):
+            raise PhotosAuthorizationError("PHAuthorizationStatus=2")
+
+        def export_resources_batch(self, requests):
+            raise PhotosAuthorizationError("PHAuthorizationStatus=2")
+
+    backend = SQLitePhotosBackend(lib, fallback_exporter=DeniedFallback())  # type: ignore[arg-type]
+    out_local = tmp_path / "out" / "local_edited.jpeg"
+    res = backend.export_edited_batch(
+        [
+            {"request_id": "ok", "asset_local_identifier": "UUID-IMG/L0/001", "output_path": str(out_local)},
+            {"request_id": "missing", "asset_local_identifier": "UUID-MISSING/L0/001", "output_path": str(tmp_path / "out" / "m.jpg")},
+        ]
+    )
+    assert res["ok"]["error"] is None and out_local.read_bytes() == b"img-edited"
+    assert "PHAuthorizationStatus=2" in res["missing"]["error"]
+
+
 def test_osxphotos_backend_auto_selects_sqlite_when_library_present(tmp_path: Path, monkeypatch) -> None:
     lib = _create_synthetic_library(tmp_path)
     monkeypatch.delenv("PHOTO_STEWARD_PHOTOS_BACKEND", raising=False)

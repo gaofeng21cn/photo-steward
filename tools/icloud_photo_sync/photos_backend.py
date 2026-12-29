@@ -355,8 +355,8 @@ def _coredata_ts_to_iso(value: float | int | None) -> str | None:
     if numeric == 0.0:
         return None
     try:
-        dt = datetime.fromtimestamp(numeric + COREDATA_EPOCH_OFFSET, tz=timezone.utc)
-        return dt.replace(microsecond=0).isoformat().replace("+00:00", "Z")
+        dt = datetime.fromtimestamp(numeric + COREDATA_EPOCH_OFFSET, tz=timezone.utc).astimezone()
+        return dt.replace(microsecond=0).isoformat()
     except (OSError, OverflowError, ValueError):
         return None
 
@@ -639,7 +639,12 @@ class SQLitePhotosBackend:
                 fallback_reqs.append(req)
         if fallback_reqs:
             if self.fallback_exporter is not None:
-                results.update(self.fallback_exporter.export_resources_batch(fallback_reqs))
+                try:
+                    results.update(self.fallback_exporter.export_resources_batch(fallback_reqs))
+                except PhotosAuthorizationError as exc:
+                    for req in fallback_reqs:
+                        rid = str(req["request_id"])
+                        results[rid] = {"request_id": rid, "output_path": None, "error": str(exc)}
             else:
                 for req in fallback_reqs:
                     rid = str(req["request_id"])
@@ -724,7 +729,12 @@ class SQLitePhotosBackend:
                 fallback_reqs.append(req)
         if fallback_reqs:
             if self.fallback_exporter is not None:
-                results.update(self.fallback_exporter.export_edited_batch(fallback_reqs))
+                try:
+                    results.update(self.fallback_exporter.export_edited_batch(fallback_reqs))
+                except PhotosAuthorizationError as exc:
+                    for req in fallback_reqs:
+                        rid = str(req["request_id"])
+                        results[rid] = {"request_id": rid, "output_path": None, "error": str(exc)}
             else:
                 for req in fallback_reqs:
                     rid = str(req["request_id"])
