@@ -78,6 +78,7 @@ stage_rust_bin "photo-steward-python" "python3"
 
 # 2. Build native Swift PhotoKit helper (`photo-steward-photokit`) using macOS Photos.framework (0 MB wheel bloat).
 PHOTOKIT_SRC="$ROOT_DIR/app/PhotoCenterMenuBar/Sources/PhotoStewardPhotoKit/main.swift"
+PHOTOKIT_PLIST="$ROOT_DIR/app/PhotoCenterMenuBar/Sources/PhotoStewardPhotoKit/Info.plist"
 typeset -a swift_archs
 if [[ "${PHOTO_STEWARD_SINGLE_ARCH:-0}" == "1" ]]; then
   swift_archs=("$(uname -m)")
@@ -88,7 +89,9 @@ typeset -a photokit_bins
 for arch in "${swift_archs[@]}"; do
   triple="${arch}-apple-macosx13.0"
   bin_path="$BUILD_SCRATCH/photo-steward-photokit-$arch"
-  /usr/bin/xcrun swiftc -O -target "$triple" "$PHOTOKIT_SRC" -o "$bin_path"
+  /usr/bin/xcrun swiftc -O -target "$triple" \
+    -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$PHOTOKIT_PLIST" \
+    "$PHOTOKIT_SRC" -o "$bin_path"
   [[ -x "$bin_path" ]] || { echo "Missing PhotoKit helper ($arch): $bin_path" >&2; exit 1; }
   photokit_bins+=("$bin_path")
 done

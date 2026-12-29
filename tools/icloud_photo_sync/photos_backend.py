@@ -3,9 +3,10 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, Callable
@@ -18,6 +19,10 @@ MEDIA_SUBTYPE_PHOTO_LIVE = 8
 RESOURCE_TYPE_PHOTO = 1
 RESOURCE_TYPE_VIDEO = 2
 RESOURCE_TYPE_PAIRED_VIDEO = 9
+
+COREDATA_EPOCH_OFFSET = 978307200.0
+_IMAGE_RENDER_EXTS = {".jpeg", ".jpg", ".heic", ".png", ".tif", ".tiff", ".webp"}
+_VIDEO_RENDER_EXTS = {".mov", ".mp4", ".m4v"}
 
 
 @dataclass(frozen=True)
@@ -340,6 +345,397 @@ class NativePhotoKitBackend:
         return results
 
 
+def _coredata_ts_to_iso(value: float | int | None) -> str | None:
+    if value is None:
+        return None
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError):
+        return None
+    if numeric == 0.0:
+        return None
+    try:
+        dt = datetime.fromtimestamp(numeric + COREDATA_EPOCH_OFFSET, tz=timezone.utc)
+        return dt.replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    except (OSError, OverflowError, ValueError):
+        return None
+
+
+def _atomic_copy_file(source: Path, destination: Path) -> Path:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    tmp = destination.with_name(f".{destination.name}.{os.getpid()}.tmp")
+    try:
+        shutil.copy2(source, tmp)
+        with tmp.open("rb") as fh:
+            os.fsync(fh.fileno())
+        os.replace(tmp, destination)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
+    return destination
+
+
+class SQLitePhotosBackend:
+    """Zero-wheel read-only Photos.sqlite + originals/ + resources/renders/ backend.
+
+    Avoids macOS TCC PhotoKit prompts when files are already materialized locally,
+    while delegating cloud-only assets or missing renders to an optional PhotoKit fallback.
+    """
+
+    def __init__(
+        self,
+        library_path: Path,
+        db_path: Path | None = None,
+        *,
+        fallback_exporter: NativePhotoKitBackend | None = None,
+    ) -> None:
+        self.library_path = Path(library_path).expanduser()
+        self.db_path = (
+            Path(db_path).expanduser()
+            if db_path is not None
+            else self.library_path / "database" / "Photos.sqlite"
+        )
+        self.originals_root = self.library_path / "originals"
+        self.renders_root = self.library_path / "resources" / "renders"
+        self.fallback_exporter = fallback_exporter
+
+    def _connect(self) -> sqlite3.Connection:
+        resolved = self.db_path.resolve(strict=False)
+        return sqlite3.connect(f"file:{resolved.as_posix()}?mode=ro", uri=True, timeout=5.0)
+
+    def _fetch_asset_rows(self) -> list[dict[str, Any]]:
+        conn = self._connect()
+        try:
+            tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+            asset_table = "ZASSET" if "ZASSET" in tables else ("ZGENERICASSET" if "ZGENERICASSET" in tables else "")
+            if not asset_table:
+                return []
+            cols = {row[1] for row in conn.execute(f"PRAGMA table_info({asset_table})").fetchall()}
+            if not {"Z_PK", "ZUUID"}.issubset(cols):
+                return []
+
+            def col_or(name: str, default_sql: str) -> str:
+                return f"a.{name}" if name in cols else default_sql
+
+            attr_join = ""
+            orig_fn_expr = "NULL"
+            orig_size_expr = "NULL"
+            if "ZADDITIONALASSETATTRIBUTES" in tables:
+                attr_cols = {
+                    row[1]
+                    for row in conn.execute("PRAGMA table_info(ZADDITIONALASSETATTRIBUTES)").fetchall()
+                }
+                if "ZASSET" in attr_cols:
+                    attr_join = "LEFT JOIN ZADDITIONALASSETATTRIBUTES aa ON aa.ZASSET = a.Z_PK"
+                    if "ZORIGINALFILENAME" in attr_cols:
+                        orig_fn_expr = "aa.ZORIGINALFILENAME"
+                    if "ZORIGINALFILESIZE" in attr_cols:
+                        orig_size_expr = "aa.ZORIGINALFILESIZE"
+
+            where_parts = ["a.ZUUID IS NOT NULL"]
+            if "ZTRASHEDSTATE" in cols:
+                where_parts.append("COALESCE(a.ZTRASHEDSTATE, 0) = 0")
+            if "ZHIDDEN" in cols:
+                where_parts.append("COALESCE(a.ZHIDDEN, 0) = 0")
+            if "ZVISIBILITYSTATE" in cols:
+                where_parts.append("COALESCE(a.ZVISIBILITYSTATE, 0) = 0")
+            if "ZBUNDLESCOPE" in cols:
+                where_parts.append("COALESCE(a.ZBUNDLESCOPE, 0) = 0")
+            if "ZKIND" in cols:
+                where_parts.append("a.ZKIND IN (0, 1)")
+
+            sql = f"""
+                SELECT
+                    a.ZUUID,
+                    {col_or('ZDIRECTORY', 'NULL')},
+                    {col_or('ZFILENAME', 'NULL')},
+                    {col_or('ZKIND', '0')},
+                    {col_or('ZKINDSUBTYPE', '0')},
+                    {col_or('ZDATECREATED', 'NULL')},
+                    {col_or('ZMODIFICATIONDATE', 'NULL')},
+                    {col_or('ZADJUSTMENTSSTATE', '0')},
+                    {col_or('ZFAVORITE', '0')},
+                    {col_or('ZLATITUDE', 'NULL')},
+                    {col_or('ZLONGITUDE', 'NULL')},
+                    {orig_fn_expr},
+                    {orig_size_expr}
+                FROM {asset_table} a
+                {attr_join}
+                WHERE {' AND '.join(where_parts)}
+                ORDER BY a.ZUUID
+            """
+            rows: list[dict[str, Any]] = []
+            for row in conn.execute(sql).fetchall():
+                rows.append(
+                    {
+                        "uuid": str(row[0]),
+                        "zdir": str(row[1]) if row[1] is not None else "",
+                        "zfilename": str(row[2]) if row[2] is not None else "",
+                        "zkind": int(row[3] or 0),
+                        "zkindsubtype": int(row[4] or 0),
+                        "date_created": row[5],
+                        "date_modified": row[6],
+                        "adjustments_state": int(row[7] or 0),
+                        "is_favorite": bool(row[8]),
+                        "latitude": float(row[9]) if isinstance(row[9], (int, float)) and abs(float(row[9])) <= 90.0 and float(row[9]) != -180.0 else None,
+                        "longitude": float(row[10]) if isinstance(row[10], (int, float)) and abs(float(row[10])) <= 180.0 and float(row[10]) != -180.0 else None,
+                        "original_filename": str(row[11]) if row[11] else "",
+                        "original_filesize": int(row[12]) if isinstance(row[12], int) and row[12] >= 0 else None,
+                    }
+                )
+            return rows
+        finally:
+            conn.close()
+
+    def _find_original_path(self, zdir: str, zfilename: str) -> str | None:
+        if not zdir or not zfilename:
+            return None
+        return _existing_file(self.originals_root / zdir / zfilename)
+
+    def _find_paired_live_video(self, zdir: str, uuid: str, zfilename: str) -> str | None:
+        if not zdir:
+            return None
+        bucket = self.originals_root / zdir
+        if not bucket.is_dir():
+            return None
+        stem = Path(zfilename).stem if zfilename else uuid
+        candidates = [
+            f"{uuid}_3.mov",
+            f"{uuid}_3.MOV",
+            f"{stem}_3.mov",
+            f"{stem}_3.MOV",
+            f"{stem}.mov",
+            f"{stem}.MOV",
+        ]
+        for name in candidates:
+            hit = _existing_file(bucket / name)
+            if hit is not None:
+                return hit
+        return None
+
+    def _find_local_render(self, zdir: str, uuid: str, zkind: int) -> str | None:
+        if not zdir or not uuid:
+            return None
+        bucket = self.renders_root / zdir
+        if not bucket.is_dir():
+            return None
+        is_video = zkind == 1
+        allowed_exts = _VIDEO_RENDER_EXTS if is_video else _IMAGE_RENDER_EXTS
+        preferred_prefix = f"{uuid}_2_0_a." if is_video else f"{uuid}_1_201_a."
+        fallback_prefix = f"{uuid}_2_" if is_video else f"{uuid}_1_"
+        matches = sorted(
+            p for p in bucket.iterdir()
+            if p.is_file()
+            and p.name.startswith(uuid)
+            and p.suffix.lower() in allowed_exts
+        )
+        for p in matches:
+            if p.name.startswith(preferred_prefix):
+                return str(p)
+        for p in matches:
+            if p.name.startswith(fallback_prefix):
+                return str(p)
+        return None
+
+    def list_resources(self) -> list[PhotosResourceDescriptor]:
+        descriptors: list[PhotosResourceDescriptor] = []
+        for row in self._fetch_asset_rows():
+            uuid = row["uuid"]
+            local_id = f"{uuid}/L0/001"
+            zdir = row["zdir"]
+            zfilename = row["zfilename"]
+            orig_filename = row["original_filename"] or zfilename or f"{uuid}.bin"
+            creation_date = _coredata_ts_to_iso(row["date_created"])
+            modification_date = _coredata_ts_to_iso(row["date_modified"])
+            local_primary = self._find_original_path(zdir, zfilename)
+            primary_size = _resolve_file_size(local_primary, row["original_filesize"])
+
+            if row["zkind"] == 1:
+                descriptors.append(
+                    PhotosResourceDescriptor(
+                        asset_local_identifier=local_id,
+                        asset_uuid=uuid,
+                        media_type=MEDIA_TYPE_VIDEO,
+                        media_subtypes=0,
+                        creation_date=creation_date,
+                        modification_date=modification_date,
+                        resource_index=0,
+                        resource_type=RESOURCE_TYPE_VIDEO,
+                        original_filename=orig_filename,
+                        uniform_type_identifier=None,
+                        file_size=primary_size,
+                        local_path=local_primary,
+                    )
+                )
+                continue
+
+            is_live = row["zkindsubtype"] == 2
+            subtypes = MEDIA_SUBTYPE_PHOTO_LIVE if is_live else 0
+            descriptors.append(
+                PhotosResourceDescriptor(
+                    asset_local_identifier=local_id,
+                    asset_uuid=uuid,
+                    media_type=MEDIA_TYPE_IMAGE,
+                    media_subtypes=subtypes,
+                    creation_date=creation_date,
+                    modification_date=modification_date,
+                    resource_index=0,
+                    resource_type=RESOURCE_TYPE_PHOTO,
+                    original_filename=orig_filename,
+                    uniform_type_identifier=None,
+                    file_size=primary_size,
+                    local_path=local_primary,
+                )
+            )
+            if is_live:
+                paired_path = self._find_paired_live_video(zdir, uuid, zfilename)
+                if paired_path is not None:
+                    descriptors.append(
+                        PhotosResourceDescriptor(
+                            asset_local_identifier=local_id,
+                            asset_uuid=uuid,
+                            media_type=MEDIA_TYPE_IMAGE,
+                            media_subtypes=MEDIA_SUBTYPE_PHOTO_LIVE,
+                            creation_date=creation_date,
+                            modification_date=modification_date,
+                            resource_index=1,
+                            resource_type=RESOURCE_TYPE_PAIRED_VIDEO,
+                            original_filename=_live_video_filename(orig_filename),
+                            uniform_type_identifier="com.apple.quicktime-movie",
+                            file_size=_resolve_file_size(paired_path, None),
+                            local_path=paired_path,
+                        )
+                    )
+        return descriptors
+
+    def _build_local_path_index(self) -> dict[tuple[str, int], str]:
+        index: dict[tuple[str, int], str] = {}
+        for row in self._fetch_asset_rows():
+            uuid = row["uuid"]
+            primary = self._find_original_path(row["zdir"], row["zfilename"])
+            if primary is not None:
+                index[(uuid, 0)] = primary
+            if row["zkind"] == 0 and row["zkindsubtype"] == 2:
+                paired = self._find_paired_live_video(row["zdir"], uuid, row["zfilename"])
+                if paired is not None:
+                    index[(uuid, 1)] = paired
+        return index
+
+    def export_resources_batch(self, requests: list[dict]) -> dict[str, dict]:
+        if not requests:
+            return {}
+        path_index = self._build_local_path_index()
+        results: dict[str, dict] = {}
+        fallback_reqs: list[dict] = []
+        for req in requests:
+            rid = str(req["request_id"])
+            uuid = str(req["asset_local_identifier"]).split("/", 1)[0]
+            ridx = int(req["resource_index"])
+            local_src = path_index.get((uuid, ridx))
+            if local_src is not None:
+                dest = _atomic_copy_file(Path(local_src), Path(req["output_path"]))
+                results[rid] = {"request_id": rid, "output_path": str(dest), "error": None}
+            else:
+                fallback_reqs.append(req)
+        if fallback_reqs:
+            if self.fallback_exporter is not None:
+                results.update(self.fallback_exporter.export_resources_batch(fallback_reqs))
+            else:
+                for req in fallback_reqs:
+                    rid = str(req["request_id"])
+                    results[rid] = {
+                        "request_id": rid,
+                        "output_path": None,
+                        "error": "original not downloaded locally and PhotoKit unavailable",
+                    }
+        return results
+
+    def export_resource(self, asset_local_identifier: str, resource_index: int, output_path: Path) -> Path:
+        batch = self.export_resources_batch(
+            [
+                {
+                    "request_id": "single",
+                    "asset_local_identifier": asset_local_identifier,
+                    "resource_index": resource_index,
+                    "output_path": str(output_path),
+                }
+            ]
+        )
+        outcome = batch.get("single") or {}
+        if outcome.get("error"):
+            raise RuntimeError(str(outcome["error"]))
+        resolved = Path(outcome.get("output_path") or output_path)
+        if not resolved.is_file():
+            raise RuntimeError(f"exported file missing: {resolved}")
+        return resolved
+
+    def list_metadata(self) -> dict[str, Any]:
+        from .metadata_sync import read_sqlite_metadata
+
+        sq_meta = read_sqlite_metadata(self.db_path)
+        sq_assets = sq_meta.get("assets") or {}
+        assets_out: dict[str, dict[str, Any]] = {}
+        for row in self._fetch_asset_rows():
+            uuid = row["uuid"]
+            extra = sq_assets.get(uuid) or {}
+            has_edited = row["adjustments_state"] != 0
+            render_path = self._find_local_render(row["zdir"], uuid, row["zkind"]) if has_edited else None
+            edited_filename = Path(render_path).name if render_path else None
+            edited_size = _resolve_file_size(render_path, None) if render_path else None
+            assets_out[uuid] = {
+                "local_identifier": f"{uuid}/L0/001",
+                "is_favorite": bool(row["is_favorite"] or extra.get("is_favorite")),
+                "has_edited": bool(render_path is not None or (has_edited and self.fallback_exporter is not None)),
+                "edited_filename": edited_filename,
+                "edited_file_size": edited_size,
+                "edited_local_path": render_path,
+                "creation_date": _coredata_ts_to_iso(row["date_created"]),
+                "modification_date": _coredata_ts_to_iso(row["date_modified"]),
+                "latitude": row["latitude"],
+                "longitude": row["longitude"],
+                "albums": list(extra.get("albums") or []),
+            }
+        return {
+            "assets": assets_out,
+            "albums": list(sq_meta.get("albums") or []),
+        }
+
+    def export_edited_batch(self, requests: list[dict]) -> dict[str, dict]:
+        if not requests:
+            return {}
+        render_by_uuid: dict[str, str] = {}
+        for row in self._fetch_asset_rows():
+            if row["adjustments_state"] == 0:
+                continue
+            render_path = self._find_local_render(row["zdir"], row["uuid"], row["zkind"])
+            if render_path is not None:
+                render_by_uuid[row["uuid"]] = render_path
+
+        results: dict[str, dict] = {}
+        fallback_reqs: list[dict] = []
+        for req in requests:
+            rid = str(req["request_id"])
+            uuid = str(req["asset_local_identifier"]).split("/", 1)[0]
+            local_render = render_by_uuid.get(uuid)
+            if local_render is not None:
+                dest = _atomic_copy_file(Path(local_render), Path(req["output_path"]))
+                results[rid] = {"request_id": rid, "output_path": str(dest), "error": None}
+            else:
+                fallback_reqs.append(req)
+        if fallback_reqs:
+            if self.fallback_exporter is not None:
+                results.update(self.fallback_exporter.export_edited_batch(fallback_reqs))
+            else:
+                for req in fallback_reqs:
+                    rid = str(req["request_id"])
+                    results[rid] = {
+                        "request_id": rid,
+                        "output_path": None,
+                        "error": "edited render not cached locally and PhotoKit unavailable",
+                    }
+        return results
+
+
 def _import_osxphotos():
     try:
         import osxphotos  # type: ignore[import-not-found]
@@ -378,6 +774,31 @@ class OSXPhotosBackend:
         self._db: Any | None = None
         self._photokit_lib: Any | None = None
 
+    def _resolve_sqlite_backend(self) -> SQLitePhotosBackend | None:
+        if (
+            self._db_factory is not None
+            or self._exporter_factory is not None
+            or self._photokit_factory is not None
+            or self._explicit_helper_bin is not None
+        ):
+            return None
+        pref = os.environ.get("PHOTO_STEWARD_PHOTOS_BACKEND", "").strip().lower()
+        if pref in {"photokit", "osxphotos"}:
+            return None
+        if self.library_path is None:
+            return None
+        candidate_db = (
+            self.db_path
+            if self.db_path is not None
+            else self.library_path / "database" / "Photos.sqlite"
+        )
+        originals_dir = self.library_path / "originals"
+        if candidate_db.is_file() and originals_dir.is_dir():
+            helper = resolve_photokit_helper_bin()
+            fallback = NativePhotoKitBackend(helper) if (helper is not None and pref != "sqlite") else None
+            return SQLitePhotosBackend(self.library_path, candidate_db, fallback_exporter=fallback)
+        return None
+
     def _resolve_native_backend(self) -> NativePhotoKitBackend | None:
         if (
             self._db_factory is not None
@@ -394,7 +815,7 @@ class OSXPhotosBackend:
         ):
             return None
         pref = os.environ.get("PHOTO_STEWARD_PHOTOS_BACKEND", "").strip().lower()
-        if pref == "osxphotos":
+        if pref in {"osxphotos", "sqlite"}:
             return None
         helper = resolve_photokit_helper_bin()
         if helper is not None:
@@ -440,6 +861,9 @@ class OSXPhotosBackend:
         return self._photokit_lib
 
     def list_resources(self) -> list[PhotosResourceDescriptor]:
+        sqlite_backend = self._resolve_sqlite_backend()
+        if sqlite_backend is not None:
+            return sqlite_backend.list_resources()
         native = self._resolve_native_backend()
         if native is not None:
             return native.list_resources()
@@ -615,6 +1039,9 @@ class OSXPhotosBackend:
         raise RuntimeError(f"osxphotos export produced no output for {photo.uuid}:{resource_index}")
 
     def export_resource(self, asset_local_identifier: str, resource_index: int, output_path: Path) -> Path:
+        sqlite_backend = self._resolve_sqlite_backend()
+        if sqlite_backend is not None:
+            return sqlite_backend.export_resource(asset_local_identifier, resource_index, Path(output_path))
         native = self._resolve_native_backend()
         if native is not None:
             return native.export_resource(asset_local_identifier, resource_index, Path(output_path))
@@ -681,6 +1108,9 @@ class OSXPhotosBackend:
     def export_resources_batch(self, requests: list[dict]) -> dict[str, dict]:
         if not requests:
             return {}
+        sqlite_backend = self._resolve_sqlite_backend()
+        if sqlite_backend is not None:
+            return sqlite_backend.export_resources_batch(requests)
         native = self._resolve_native_backend()
         if native is not None:
             return native.export_resources_batch(requests)
@@ -710,6 +1140,9 @@ class OSXPhotosBackend:
         return results
 
     def list_metadata(self) -> dict[str, Any]:
+        sqlite_backend = self._resolve_sqlite_backend()
+        if sqlite_backend is not None:
+            return sqlite_backend.list_metadata()
         native = self._resolve_native_backend()
         if native is not None:
             return native.list_metadata()
@@ -718,6 +1151,9 @@ class OSXPhotosBackend:
     def export_edited_batch(self, requests: list[dict]) -> dict[str, dict]:
         if not requests:
             return {}
+        sqlite_backend = self._resolve_sqlite_backend()
+        if sqlite_backend is not None:
+            return sqlite_backend.export_edited_batch(requests)
         native = self._resolve_native_backend()
         if native is not None:
             return native.export_edited_batch(requests)

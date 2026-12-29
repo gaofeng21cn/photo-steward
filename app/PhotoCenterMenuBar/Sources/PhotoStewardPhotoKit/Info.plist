@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>com.photosteward.photo-kit-helper</string>
+	<key>CFBundleName</key>
+	<string>photo-steward-photokit</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>读取本机 Photos 图库，用于生成受控的 NAS 镜像计划。</string>
+</dict>
+</plist>
