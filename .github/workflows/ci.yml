@@ -94,9 +94,8 @@ jobs:
       - name: Run Python test suite in macOS virtualenv (native + fallback)
         run: |
           uv venv "$RUNNER_TEMP/pytest-venv" --python "$(command -v python3)"
-          uv pip install --python "$RUNNER_TEMP/pytest-venv/bin/python" --quiet pytest PyYAML .
-          PYTHONPATH=.:tests "$RUNNER_TEMP/pytest-venv/bin/python" -m pytest tests -q
-          OPL_FS_SCAN_DISABLE=1 PYTHONPATH=.:tests "$RUNNER_TEMP/pytest-venv/bin/python" -m pytest tests -q
+          uv pip install --python "$RUNNER_TEMP/pytest-venv/bin/python" --quiet pytest pytest-xdist PyYAML .
+          PYTHONPATH=.:tests "$RUNNER_TEMP/pytest-venv/bin/python" -m pytest -n auto --dist loadfile tests -q
       - name: Build PhotoCenterMenuBar Swift target
         run: swift build --package-path app/PhotoCenterMenuBar
       - name: Save SwiftPM package checkouts (main only)
