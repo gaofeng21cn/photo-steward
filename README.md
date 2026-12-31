@@ -282,7 +282,7 @@ iCloud and Photos describe the supported Apple integration; Photo Steward is
 independent software and is not affiliated with Apple. The Apache-2.0 license
 does not grant permission to use Apple, iCloud, or Photos trademarks.
 
-Release validation is documented in [`docs/release.md`](./docs/release.md).
+Release validation is documented in [`docs/release.md`](./docs/release.md), and the full documentation lifecycle index is in [`docs/README.md`](./docs/README.md).
 
 ## License
 

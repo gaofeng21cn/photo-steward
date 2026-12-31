@@ -205,7 +205,7 @@ OCI Package 是同一版本的两种安装形式，均由同一标签的源码�
 是独立软件，与 Apple 无隶属关系。Apache-2.0 许可证不授予使用 Apple、iCloud
 或 Photos 商标的权利。
 
-发布验证流程见 [`docs/release.md`](./docs/release.md)。
+发布验证流程见 [`docs/release.md`](./docs/release.md)，完整文档目录与历史设计归档索引见 [`docs/README.md`](./docs/README.md)。
 
 ## 许可证
 
