@@ -5,22 +5,54 @@ on:
     branches:
       - main
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  changes:
+    name: Detect changed scopes
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: filter
+        with:
+          filters: |
+            code:
+              - '**'
+              - '!docs/**'
+              - '!**.md'
+
   preflight:
     name: Version, TCC, Rust Kernel & Package Gate
-    runs-on: ubuntu-latest
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: gaofeng21cn/opl-release/.github/actions/setup-rust-cached@943fecae21a5fcce7ca5a0720b8f6ec28b8389d9
+        with:
+          workspaces: native/opl-fs-scan -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Build and test native Rust scanner (opl-fs-scan)
         run: |
           cargo test --manifest-path native/opl-fs-scan/Cargo.toml
           cargo build --release --manifest-path native/opl-fs-scan/Cargo.toml
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - name: Verify version sync, TCC bundle redline, and OPL Package v2 manifest
@@ -30,23 +62,51 @@ jobs:
 
   macos:
     name: macOS Pytest, Contracts & Swift Build
-    needs: preflight
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.code == 'true'
     runs-on: macos-15
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: gaofeng21cn/opl-release/.github/actions/setup-rust-cached@943fecae21a5fcce7ca5a0720b8f6ec28b8389d9
+        with:
+          workspaces: native/opl-fs-scan -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: gaofeng21cn/opl-release/.github/actions/setup-python-uv@943fecae21a5fcce7ca5a0720b8f6ec28b8389d9
+        with:
+          python-version: "3.12"
+      - name: Restore SwiftPM package checkouts (lockfile-anchored)
+        id: swift-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            app/PhotoCenterMenuBar/.build/checkouts
+            app/PhotoCenterMenuBar/.build/repositories
+          key: photo-steward-spm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('app/PhotoCenterMenuBar/Package.swift', 'app/PhotoCenterMenuBar/Package.resolved') }}
+          restore-keys: |
+            photo-steward-spm-${{ runner.os }}-${{ runner.arch }}-
       - name: Build and test native Rust scanner (opl-fs-scan)
         run: |
           cargo test --manifest-path native/opl-fs-scan/Cargo.toml
           cargo build --release --manifest-path native/opl-fs-scan/Cargo.toml
       - name: Run Python test suite in macOS virtualenv (native + fallback)
         run: |
-          python3 -m venv "$RUNNER_TEMP/pytest-venv"
-          "$RUNNER_TEMP/pytest-venv/bin/python" -m pip install --quiet --upgrade pip
-          "$RUNNER_TEMP/pytest-venv/bin/python" -m pip install --quiet pytest PyYAML .
+          uv venv "$RUNNER_TEMP/pytest-venv" --python "$(command -v python3)"
+          uv pip install --python "$RUNNER_TEMP/pytest-venv/bin/python" --quiet pytest PyYAML .
           PYTHONPATH=.:tests "$RUNNER_TEMP/pytest-venv/bin/python" -m pytest tests -q
           OPL_FS_SCAN_DISABLE=1 PYTHONPATH=.:tests "$RUNNER_TEMP/pytest-venv/bin/python" -m pytest tests -q
       - name: Build PhotoCenterMenuBar Swift target
         run: swift build --package-path app/PhotoCenterMenuBar
+      - name: Save SwiftPM package checkouts (main only)
+        if: github.ref == 'refs/heads/main' && steps.swift-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            app/PhotoCenterMenuBar/.build/checkouts
+            app/PhotoCenterMenuBar/.build/repositories
+          key: photo-steward-spm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('app/PhotoCenterMenuBar/Package.swift', 'app/PhotoCenterMenuBar/Package.resolved') }}
       - name: Run Sparkle, installation, runtime bundle, and menu bar contract checks
         run: |
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
