@@ -45,6 +45,15 @@ struct PlanReviewView: View {
                             )
                             .monospacedDigit()
                         }
+                        LabeledContent("NAS 净空间差额") {
+                            let mirrorB = Int64(store.plan?.summary?.mirrorBytes ?? 0)
+                            let deleteB = Int64(store.plan?.summary?.deleteBytes ?? 0)
+                            let deltaB = mirrorB - deleteB
+                            let prefix = deltaB >= 0 ? "+" : "-"
+                            Text("\(prefix)\(ByteCountFormatter.string(fromByteCount: abs(deltaB), countStyle: .file))（不含隔离池释放前暂存）")
+                                .monospacedDigit()
+                                .foregroundStyle(deltaB >= 0 ? Color.primary : Color.orange)
+                        }
                         LabeledContent("审核状态") {
                             HStack(spacing: 6) {
                                 Circle()
@@ -71,7 +80,7 @@ struct PlanReviewView: View {
                         if !details.mirrorItems.isEmpty {
                             Section("镜像明细（iCloud Photos → NAS，共 \(details.mirrorItems.count) 项）") {
                                 ForEach(details.mirrorItems) { item in
-                                    PlanItemRow(item: item)
+                                    PlanItemRow(item: item, siblingItems: details.mirrorItems)
                                 }
                             }
                         }
@@ -79,7 +88,7 @@ struct PlanReviewView: View {
                         if !details.quarantineItems.isEmpty {
                             Section("隔离明细（仅在 NAS → 移入隔离池，共 \(details.quarantineItems.count) 项）") {
                                 ForEach(details.quarantineItems) { item in
-                                    PlanItemRow(item: item)
+                                    PlanItemRow(item: item, siblingItems: details.quarantineItems)
                                 }
                             }
                         }
@@ -153,12 +162,19 @@ struct PlanReviewView: View {
 
 private struct PlanItemRow: View {
     let item: PhotoCenterPlanItem
+    let siblingItems: [PhotoCenterPlanItem]
     @State private var showingPreview = false
     @StateObject private var previewLoader: PhotoPreviewLoader
 
-    init(item: PhotoCenterPlanItem) {
+    init(item: PhotoCenterPlanItem, siblingItems: [PhotoCenterPlanItem] = []) {
         self.item = item
+        self.siblingItems = siblingItems.isEmpty ? [item] : siblingItems
         _previewLoader = StateObject(wrappedValue: PhotoPreviewLoader(item: item))
+    }
+
+    private var formatTag: String {
+        let ext = URL(fileURLWithPath: item.originalFilename).pathExtension.uppercased()
+        return ext.isEmpty ? "ASSET" : ext
     }
 
     var body: some View {
@@ -174,6 +190,12 @@ private struct PlanItemRow: View {
                             Text(item.originalFilename)
                                 .font(.body.weight(.medium))
                                 .lineLimit(1)
+                            Text(formatTag)
+                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                .padding(.horizontal, 5.5)
+                                .padding(.vertical, 1.5)
+                                .background(.quaternary, in: Capsule())
+                                .foregroundStyle(.secondary)
                             HStack(spacing: 5) {
                                 Circle()
                                     .fill(item.action == .mirror ? Color.accentColor : Color.orange)
@@ -198,6 +220,11 @@ private struct PlanItemRow: View {
                                 ),
                                 systemImage: "doc"
                             )
+                            .monospacedDigit()
+                            if let img = previewLoader.image {
+                                Label("\(Int(img.size.width))×\(Int(img.size.height))", systemImage: "viewfinder")
+                                    .monospacedDigit()
+                            }
                             if item.action == .quarantine {
                                 Label("NAS-only", systemImage: "externaldrive")
                             } else {
@@ -235,7 +262,7 @@ private struct PlanItemRow: View {
             }
         }
         .sheet(isPresented: $showingPreview) {
-            PlanItemPreview(item: item, loader: previewLoader)
+            PlanItemPreview(initialItem: item, items: siblingItems)
         }
         .padding(.vertical, 4)
     }
@@ -275,34 +302,88 @@ private struct PlanItemThumbnail: View {
 }
 
 private struct PlanItemPreview: View {
-    let item: PhotoCenterPlanItem
-    @ObservedObject var loader: PhotoPreviewLoader
+    let items: [PhotoCenterPlanItem]
+    @State private var currentIndex: Int
+    @StateObject private var loader: PhotoPreviewLoader
     @Environment(\.dismiss) private var dismiss
+
+    init(initialItem: PhotoCenterPlanItem, items: [PhotoCenterPlanItem]) {
+        let list = items.isEmpty ? [initialItem] : items
+        let idx = list.firstIndex(where: { $0.id == initialItem.id }) ?? 0
+        self.items = list
+        _currentIndex = State(initialValue: idx)
+        _loader = StateObject(wrappedValue: PhotoPreviewLoader(item: list[idx]))
+    }
+
+    private var item: PhotoCenterPlanItem {
+        items[min(max(0, currentIndex), items.count - 1)]
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(item.originalFilename)
-                        .font(.title3.weight(.semibold))
+                    HStack(spacing: 8) {
+                        Text(item.originalFilename)
+                            .font(.title3.weight(.semibold))
+                        if items.count > 1 {
+                            Text("\(currentIndex + 1) / \(items.count)")
+                                .font(.caption.monospacedDigit())
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(.quaternary, in: Capsule())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                     HStack(spacing: 6) {
                         Circle()
                             .fill(item.action == .mirror ? Color.accentColor : Color.orange)
                             .frame(width: 7, height: 7)
                         Text(item.action.title)
                             .foregroundStyle(.secondary)
+                        if let img = loader.image {
+                            Text("· \(Int(img.size.width))×\(Int(img.size.height)) px")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
                 Spacer()
+                if items.count > 1 {
+                    HStack(spacing: 6) {
+                        Button {
+                            step(by: -1)
+                        } label: {
+                            Image(systemName: "chevron.left")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(currentIndex <= 0)
+                        .keyboardShortcut(.leftArrow, modifiers: [])
+                        .help("上一项 (←)")
+
+                        Button {
+                            step(by: 1)
+                        } label: {
+                            Image(systemName: "chevron.right")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(currentIndex + 1 >= items.count)
+                        .keyboardShortcut(.rightArrow, modifiers: [])
+                        .help("下一项 (→)")
+                    }
+                }
                 Button("关闭", systemImage: "xmark") {
                     dismiss()
                 }
                 .buttonStyle(.borderless)
+                .keyboardShortcut(.cancelAction)
                 .accessibilityLabel("关闭预览")
             }
 
             ZStack {
-                RoundedRectangle(cornerRadius: 8)
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(.quaternary)
                 if let image = loader.image {
                     Image(nsImage: image)
@@ -336,6 +417,7 @@ private struct PlanItemPreview: View {
                 }
             }
             .frame(minWidth: 520, minHeight: 330)
+            .id(item.id)
 
             VStack(alignment: .leading, spacing: 7) {
                 LabeledContent("目标路径", value: item.relativePath)
@@ -353,10 +435,17 @@ private struct PlanItemPreview: View {
             .textSelection(.enabled)
         }
         .padding(22)
-        .frame(minWidth: 600, minHeight: 500)
+        .frame(minWidth: 620, minHeight: 510)
         .onAppear {
             loader.load(targetSize: CGSize(width: 1600, height: 1600))
         }
+    }
+
+    private func step(by delta: Int) {
+        let next = currentIndex + delta
+        guard next >= 0 && next < items.count else { return }
+        currentIndex = next
+        loader.switchItem(to: items[next], targetSize: CGSize(width: 1600, height: 1600))
     }
 
     private func revealSource() {
@@ -370,7 +459,7 @@ private final class PhotoPreviewLoader: ObservableObject {
     @Published private(set) var isLoading = false
     @Published private(set) var errorMessage: String?
 
-    private let item: PhotoCenterPlanItem
+    private var item: PhotoCenterPlanItem
     private var loadedMaxPixelSize = 0
     private var requestedMaxPixelSize = 0
     private var requestGeneration = 0
@@ -379,6 +468,22 @@ private final class PhotoPreviewLoader: ObservableObject {
 
     init(item: PhotoCenterPlanItem) {
         self.item = item
+    }
+
+    func switchItem(to newItem: PhotoCenterPlanItem, targetSize: CGSize) {
+        guard newItem.id != item.id else {
+            load(targetSize: targetSize)
+            return
+        }
+        cancelOutstandingRequest()
+        requestGeneration += 1
+        self.item = newItem
+        self.image = nil
+        self.errorMessage = nil
+        self.isLoading = false
+        self.loadedMaxPixelSize = 0
+        self.requestedMaxPixelSize = 0
+        load(targetSize: targetSize)
     }
 
     func load(targetSize: CGSize) {
