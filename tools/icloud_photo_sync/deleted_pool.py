@@ -22,12 +22,19 @@ def _parse_date_dir(name: str) -> date | None:
         return None
 
 
+def _validate_retention_days(retention_days: int) -> int:
+    if isinstance(retention_days, bool) or not isinstance(retention_days, int) or retention_days < 0:
+        raise ValueError("retention_days must be a non-negative integer (>= 0)")
+    return retention_days
+
+
 def plan_deleted_pool_prune(
     *,
     deleted_root: Path,
     retention_days: int,
     today: date | None = None,
 ) -> list[DeletedPoolCandidate]:
+    _validate_retention_days(retention_days)
     deleted_root = Path(deleted_root)
     today = today or date.today()
     cutoff = today - timedelta(days=retention_days)
@@ -55,6 +62,7 @@ def prune_deleted_pool(
     job_id: str | None = None,
     dry_run: bool = False,
 ) -> Path:
+    _validate_retention_days(retention_days)
     today = today or date.today()
     job_id = job_id or datetime.now().astimezone().strftime("deleted-pool-prune-%Y%m%dT%H%M%S")
     candidates = plan_deleted_pool_prune(

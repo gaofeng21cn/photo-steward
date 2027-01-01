@@ -283,6 +283,13 @@ def _latest_plan_dir(logs_root: Path) -> Path:
     return max(candidates, key=lambda candidate: candidate[0])[1]
 
 
+def _non_negative_int(raw: str) -> int:
+    value = int(raw)
+    if value < 0:
+        raise argparse.ArgumentTypeError("must be >= 0")
+    return value
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="photo-steward")
     parser.add_argument(
@@ -407,7 +414,7 @@ def build_parser() -> argparse.ArgumentParser:
     prune_parser.add_argument("--deleted-root", type=Path)
     prune_parser.add_argument("--logs-root", type=Path)
     prune_parser.add_argument("--status-dir", type=Path)
-    prune_parser.add_argument("--retention-days", type=int, default=30)
+    prune_parser.add_argument("--retention-days", type=_non_negative_int, default=30)
     prune_parser.add_argument("--job-id")
     prune_parser.add_argument("--dry-run", action="store_true")
     _add_nas_mount_contract(prune_parser)

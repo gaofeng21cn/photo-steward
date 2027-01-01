@@ -150,6 +150,8 @@ def project_albums_hardlinks(
 
 
 def dated_candidates(root: Path, retention_days: int, today: date) -> list[Path]:
+    if isinstance(retention_days, bool) or not isinstance(retention_days, int) or retention_days < 0:
+        raise ValueError("retention_days must be a non-negative integer (>= 0)")
     cutoff = today - timedelta(days=retention_days)
     candidates: list[Path] = []
     if not root.exists():
@@ -200,6 +202,9 @@ def rsync_tree(source: Path, target: Path, dry_run: bool, rsync_bin: str) -> dic
 
 def main() -> int:
     args = parse_args()
+    if args.retention_days < 0:
+        print(f"invalid --retention-days: {args.retention_days} (must be >= 0)", file=sys.stderr)
+        return 2
     now = datetime.now(timezone.utc).astimezone()
     today = args.today or now.date()
     nas_home = args.nas_home.expanduser().resolve()

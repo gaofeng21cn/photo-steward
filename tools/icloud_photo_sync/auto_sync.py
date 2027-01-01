@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import fcntl
 import json
 import os
@@ -60,6 +60,91 @@ def _send_notification(title: str, message: str) -> None:
         pass
 
 
+def _parse_iso_utc(raw: str | None) -> datetime | None:
+    if not raw or not isinstance(raw, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
+
+
+def _metadata_succeeded(meta_result: dict[str, Any] | None) -> bool:
+    if meta_result is None:
+        return True
+    if not isinstance(meta_result, dict):
+        return False
+    if meta_result.get("status") in {"warning", "failed", "partial", "error"}:
+        return False
+    if meta_result.get("photokit_warning") and meta_result.get("sqlite_warning"):
+        return False
+    albums = meta_result.get("albums")
+    if isinstance(albums, dict):
+        projection = albums.get("projection")
+        if isinstance(projection, dict) and projection.get("status") == "failed":
+            return False
+    return True
+
+
+def _load_rolling_delete_ledger(
+    ledger_path: Path,
+    *,
+    now: datetime,
+    window_hours: float,
+) -> list[dict[str, Any]]:
+    if not ledger_path.is_file():
+        return []
+    try:
+        raw = json.loads(ledger_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    entries = raw.get("entries") if isinstance(raw, dict) else raw
+    if not isinstance(entries, list):
+        return []
+    cutoff = now - timedelta(hours=window_hours)
+    kept: list[dict[str, Any]] = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        ts = _parse_iso_utc(entry.get("at"))
+        if ts is None or ts < cutoff:
+            continue
+        try:
+            count = max(0, int(entry.get("count", 0)))
+            nbytes = max(0, int(entry.get("bytes", 0)))
+        except (TypeError, ValueError):
+            continue
+        kept.append({
+            "at": entry["at"],
+            "count": count,
+            "bytes": nbytes,
+            "plan_id": str(entry.get("plan_id") or ""),
+        })
+    return kept
+
+
+def _record_rolling_delete(
+    ledger_path: Path,
+    *,
+    now: datetime,
+    window_hours: float,
+    count: int,
+    nbytes: int,
+    plan_id: str,
+) -> None:
+    if count <= 0 and nbytes <= 0:
+        return
+    entries = _load_rolling_delete_ledger(ledger_path, now=now, window_hours=window_hours)
+    entries.append({
+        "at": now.replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+        "count": max(0, int(count)),
+        "bytes": max(0, int(nbytes)),
+        "plan_id": plan_id,
+    })
+    _atomic_write_json(ledger_path, {"window_hours": window_hours, "entries": entries})
+
+
 def _has_pending_plan(status_dir: Path) -> bool:
     plan_status = status_dir / "latest_plan.json"
     if not plan_status.is_file():
@@ -85,6 +170,9 @@ def run_auto_sync(
     expected_nas_filesystem: str = "smbfs",
     max_auto_delete_count: int = 30,
     max_auto_delete_bytes: int = 2_147_483_648,
+    rolling_window_hours: float = 24.0,
+    max_rolling_auto_delete_count: int | None = None,
+    max_rolling_auto_delete_bytes: int | None = None,
     smb_url: str | None = None,
     auto_mount: bool = False,
     nas_ssh_host: str | None = None,
@@ -228,16 +316,39 @@ def run_auto_sync(
                 meta_result = maybe_run_metadata()
             except Exception as exc:  # noqa: BLE001
                 meta_result = {"status": "warning", "error": str(exc)}
-            if not dry_run:
+            meta_ok = _metadata_succeeded(meta_result)
+            watermark_recorded = False
+            if not dry_run and meta_ok:
                 watermark_probe(db_path or library_path, state_file=watermark_file, record=True)
+                watermark_recorded = True
             return persist({
                 "status": "in_sync",
                 "exit_code": 0,
                 "plan_dir": str(plan_dir),
                 "summary": summary,
                 "metadata": meta_result,
+                "metadata_retry_pending": not meta_ok,
+                "watermark_recorded": watermark_recorded,
                 "watermark_sha256": wm.get("watermark_sha256"),
             })
+
+        now_utc = datetime.now(timezone.utc)
+        delete_ledger_file = status_dir / "auto_delete_ledger.json"
+        effective_rolling_count = (
+            max_auto_delete_count if max_rolling_auto_delete_count is None else max_rolling_auto_delete_count
+        )
+        effective_rolling_bytes = (
+            max_auto_delete_bytes if max_rolling_auto_delete_bytes is None else max_rolling_auto_delete_bytes
+        )
+        recent_deletes = _load_rolling_delete_ledger(
+            delete_ledger_file,
+            now=now_utc,
+            window_hours=rolling_window_hours,
+        )
+        recent_delete_count = sum(item["count"] for item in recent_deletes)
+        recent_delete_bytes = sum(item["bytes"] for item in recent_deletes)
+        projected_delete_count = recent_delete_count + delete_count
+        projected_delete_bytes = recent_delete_bytes + delete_bytes
 
         hold_reasons: list[str] = []
         if unresolved_count > 0:
@@ -246,6 +357,10 @@ def run_auto_sync(
             hold_reasons.append(f"delete_count={delete_count}>{max_auto_delete_count}")
         if delete_bytes > max_auto_delete_bytes:
             hold_reasons.append(f"delete_bytes={delete_bytes}>{max_auto_delete_bytes}")
+        if delete_count > 0 and projected_delete_count > effective_rolling_count:
+            hold_reasons.append(f"rolling_delete_count={projected_delete_count}>{effective_rolling_count}")
+        if delete_bytes > 0 and projected_delete_bytes > effective_rolling_bytes:
+            hold_reasons.append(f"rolling_delete_bytes={projected_delete_bytes}>{effective_rolling_bytes}")
         if dry_run:
             hold_reasons.append("dry_run")
 
@@ -296,13 +411,29 @@ def run_auto_sync(
                 "receipt_status": receipt.get("status"),
             })
 
+        deleted_summary = receipt.get("deleted") if isinstance(receipt.get("deleted"), dict) else {}
+        applied_delete_count = int(deleted_summary.get("moved", delete_count))
+        applied_delete_bytes = int(deleted_summary.get("bytes", delete_bytes))
+        _record_rolling_delete(
+            delete_ledger_file,
+            now=datetime.now(timezone.utc),
+            window_hours=rolling_window_hours,
+            count=applied_delete_count,
+            nbytes=applied_delete_bytes,
+            plan_id=str(receipt.get("plan_id") or summary.get("plan_id") or ""),
+        )
+
         meta_result = None
         try:
             meta_result = maybe_run_metadata()
         except Exception as exc:  # noqa: BLE001
             meta_result = {"status": "warning", "error": str(exc)}
 
-        watermark_probe(db_path or library_path, state_file=watermark_file, record=True)
+        meta_ok = _metadata_succeeded(meta_result)
+        watermark_recorded = False
+        if meta_ok:
+            watermark_probe(db_path or library_path, state_file=watermark_file, record=True)
+            watermark_recorded = True
         if notify:
             notifier(
                 "Photo Steward 已自动同步",
@@ -316,6 +447,8 @@ def run_auto_sync(
             "summary": summary,
             "receipt": receipt,
             "metadata": meta_result,
+            "metadata_retry_pending": not meta_ok,
+            "watermark_recorded": watermark_recorded,
             "watermark_sha256": wm.get("watermark_sha256"),
         })
     finally:
