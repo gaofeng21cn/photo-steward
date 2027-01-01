@@ -2,7 +2,7 @@
   "schema_version": "opl.package.v2",
   "identity": {
     "id": "photo-steward",
-    "version": "0.7.0",
+    "version": "0.8.0",
     "intent": "app",
     "name": {
       "zh-CN": "Photo Steward",
