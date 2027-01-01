@@ -476,6 +476,8 @@ def run_deleted_pool_job(
 ) -> Path:
     started_at = _now_iso()
     try:
+        if isinstance(retention_days, bool) or not isinstance(retention_days, int) or retention_days < 0:
+            raise ValueError("retention_days must be a non-negative integer (>= 0)")
         mount = _inspect_nas_mount(
             nas_mount_root=nas_mount_root,
             expected_nas_filesystem=expected_nas_filesystem,

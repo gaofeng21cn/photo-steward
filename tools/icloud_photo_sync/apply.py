@@ -32,6 +32,48 @@ def _move_companion_sidecars(source: Path, pool_root: Path, relative_path: str) 
         _move_to_pool(sidecar_path, pool_root, sidecar_rel)
 
 
+def _copy_to_pool_verified(source: Path, pool_root: Path, relative_path: str) -> Path:
+    destination = pool_root / relative_path
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = destination.with_name(f".{destination.name}.tmp-{os.getpid()}")
+    try:
+        shutil.copy2(source, tmp_path)
+        with tmp_path.open("rb") as handle:
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, destination)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+    return destination
+
+
+def _stage_verified_file(source: Path, target_dir: Path, target_name: str, expected_sha256: str) -> Path | None:
+    target_dir.mkdir(parents=True, exist_ok=True)
+    fd_path: Path | None = None
+    try:
+        with NamedTemporaryFile(
+            mode="wb",
+            dir=target_dir,
+            prefix=f".{target_name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            fd_path = Path(handle.name)
+            with source.open("rb") as src_fh:
+                shutil.copyfileobj(src_fh, handle, length=1024 * 1024)
+            handle.flush()
+            os.fsync(handle.fileno())
+        shutil.copystat(source, fd_path)
+        if sha256_file(fd_path) != expected_sha256:
+            fd_path.unlink(missing_ok=True)
+            return None
+        return fd_path
+    except Exception:
+        if fd_path is not None:
+            fd_path.unlink(missing_ok=True)
+        raise
+
+
 def execute_apply(
     plan_dir: Path,
     nas_root: Path,
@@ -60,7 +102,7 @@ def execute_apply(
         "plan_id": plan_id,
         "plan_revision": plan_revision_value,
         "deleted_pool_relative_root": deleted_pool_relative_root,
-        "deleted": {"moved": 0, "bytes": 0, "guard_failed": 0, "missing": 0},
+        "deleted": {"moved": 0, "bytes": 0, "guard_failed": 0, "missing": 0, "deferred": 0},
         "mirrored": {"copied": 0, "bytes": 0, "already_present": 0, "guard_failed": 0},
     }
 
@@ -83,9 +125,8 @@ def execute_apply(
         receipt["deleted"]["bytes"] += int(item.get("bytes", 0))
         return True
 
-    for item in delete_items:
-        execute_delete(item)
-
+    # Phase 1: materialize, SHA-256 verify, and atomically stage/replace all mirror_items
+    # BEFORE moving any obsolete or conflicted NAS originals to deleted_pool.
     with TemporaryDirectory(prefix="icloud-photo-sync-apply-") as temp_root:
         temp_root_path = Path(temp_root)
         batch_exports: dict[str, Path] = {}
@@ -116,30 +157,66 @@ def execute_apply(
                         receipt["mirrored"]["guard_failed"] += 1
                         continue
 
-            if sha256_file(materialized) != item["sha256"]:
+            if not materialized.exists() or sha256_file(materialized) != item["sha256"]:
                 receipt["mirrored"]["guard_failed"] += 1
                 continue
 
+            conflict: dict | None = None
             if target.exists():
                 if sha256_file(target) == item["sha256"]:
                     receipt["mirrored"]["already_present"] += 1
                     continue
                 conflict = delete_map.get(item["target_relative_path"])
-                if conflict and item["target_relative_path"] not in moved_delete_paths:
-                    if not execute_delete(conflict):
-                        receipt["mirrored"]["guard_failed"] += 1
-                        continue
-                elif not conflict:
+                if not conflict or item["target_relative_path"] in moved_delete_paths:
+                    receipt["mirrored"]["guard_failed"] += 1
+                    continue
+                if file_state_token(target) != conflict["state_token"]:
+                    receipt["deleted"]["guard_failed"] += 1
                     receipt["mirrored"]["guard_failed"] += 1
                     continue
 
-            shutil.copy2(materialized, target)
-            if sha256_file(target) != item["sha256"]:
+            staged = _stage_verified_file(materialized, target.parent, target.name, item["sha256"])
+            if staged is None:
                 receipt["mirrored"]["guard_failed"] += 1
-                target.unlink(missing_ok=True)
                 continue
+
+            pool_backup: Path | None = None
+            try:
+                if conflict is not None:
+                    if not target.exists() or file_state_token(target) != conflict["state_token"]:
+                        staged.unlink(missing_ok=True)
+                        receipt["deleted"]["guard_failed"] += 1
+                        receipt["mirrored"]["guard_failed"] += 1
+                        continue
+                    pool_backup = _copy_to_pool_verified(target, deleted_pool_root, conflict["relative_path"])
+                    if sha256_file(pool_backup) != sha256_file(target):
+                        pool_backup.unlink(missing_ok=True)
+                        staged.unlink(missing_ok=True)
+                        receipt["mirrored"]["guard_failed"] += 1
+                        continue
+                os.replace(staged, target)
+            except Exception:
+                staged.unlink(missing_ok=True)
+                if pool_backup is not None:
+                    pool_backup.unlink(missing_ok=True)
+                raise
+
+            if conflict is not None:
+                _move_companion_sidecars(target, deleted_pool_root, conflict["relative_path"])
+                moved_delete_paths.add(conflict["relative_path"])
+                receipt["deleted"]["moved"] += 1
+                receipt["deleted"]["bytes"] += int(conflict.get("bytes", 0))
+
             receipt["mirrored"]["copied"] += 1
             receipt["mirrored"]["bytes"] += int(item.get("bytes", 0))
+
+    # Phase 2: move remaining delete_items only after all mirror_items verified & committed.
+    remaining_deletes = [item for item in delete_items if item["relative_path"] not in moved_delete_paths]
+    if receipt["mirrored"]["guard_failed"] == 0:
+        for item in remaining_deletes:
+            execute_delete(item)
+    else:
+        receipt["deleted"]["deferred"] += len(remaining_deletes)
 
     incomplete_count = (
         receipt["deleted"]["guard_failed"]
@@ -157,6 +234,8 @@ def execute_apply(
         delete=False,
     ) as handle:
         handle.write(json.dumps(receipt, ensure_ascii=False, indent=2) + "\n")
+        handle.flush()
+        os.fsync(handle.fileno())
         temporary = Path(handle.name)
     os.replace(temporary, receipt_path)
     return receipt

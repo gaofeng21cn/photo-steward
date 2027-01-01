@@ -152,3 +152,20 @@ def test_project_albums_only_creates_hardlinks(tmp_path: Path, monkeypatch, caps
     out = json.loads(capsys.readouterr().out)
     assert out["status"] == "success" and out["linked"] == 1
     assert (nas_home / "Photos_Albums" / "Favs" / "PIC.JPG").stat().st_ino == src.stat().st_ino
+
+
+def test_dated_candidates_and_main_reject_negative_retention_days(tmp_path: Path, monkeypatch) -> None:
+    import pytest
+
+    root = tmp_path / "Photos_DeletedFromICloud"
+    today_dir = root / "2026-08-03"
+    today_dir.mkdir(parents=True)
+    with pytest.raises(ValueError, match="non-negative"):
+        nas_worker.dated_candidates(root, -1, date(2026, 8, 3))
+
+    monkeypatch.setattr(
+        "sys.argv",
+        [str(MODULE_PATH), "--nas-home", str(tmp_path), "--retention-days", "-1", "--apply-retention"],
+    )
+    assert nas_worker.main() == 2
+    assert today_dir.is_dir()
